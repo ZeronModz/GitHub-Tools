@@ -8,6 +8,7 @@ jobs:
   upload:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download APK artifact from run 8
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

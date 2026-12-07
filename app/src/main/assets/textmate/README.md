@@ -1,0 +1,40 @@
+# TextMate grammars + themes shipped with GitHub Tools
+
+Grammars are vendored (not downloaded at runtime) so highlighting
+works offline. All are MIT-licensed unless noted.
+
+## Grammars (VS Code core, microsoft/vscode, MIT)
+
+Fetched 2026-12-08 from `microsoft/vscode` `main` branch
+(`extensions/<name>/syntaxes/`), scope names verified against the
+files themselves:
+
+| Language | File | Scope |
+|---|---|---|
+| C | `c/syntaxes/c.tmLanguage.json` | `source.c` |
+| C++ | `cpp/syntaxes/cpp.tmLanguage.json` | `source.cpp` |
+| CSS | `css/syntaxes/css.tmLanguage.json` | `source.css` |
+| HTML | `html/syntaxes/html.tmLanguage.json` | `text.html.basic` |
+| Java | `java/syntaxes/java.tmLanguage.json` | `source.java` |
+| JavaScript | `javascript/syntaxes/JavaScript.tmLanguage.json` | `source.js` |
+| JSON | `json/syntaxes/JSON.tmLanguage.json` | `source.json` |
+| Markdown | `markdown/syntaxes/markdown.tmLanguage.json` | `text.html.markdown` |
+| Python | `python/syntaxes/MagicPython.tmLanguage.json` | `source.python` |
+| Shell | `shell/syntaxes/shell-unix-bash.tmLanguage.json` | `source.shell` |
+| TypeScript | `typescript/syntaxes/TypeScript.tmLanguage.json` | `source.ts` |
+| XML | `xml/syntaxes/xml.tmLanguage.json` | `text.xml` |
+| YAML | `yaml/syntaxes/yaml.tmLanguage.json` | `source.yaml` |
+
+## Kotlin (fwcd/vscode-kotlin, MIT)
+
+- `kotlin/syntaxes/kotlin.tmLanguage.json` — scope `source.kotlin`,
+  from `fwcd/vscode-kotlin` `master`.
+
+## Themes
+
+- `material-light.json` / `material-dark.json` — small VS Code
+  themes generated from the app's Material 3 seed palette
+  (Purple baseline). The editor chrome (background, line numbers,
+  selection) is overridden live from the running Material
+  `ColorScheme` in `SoraSetup.buildSoraScheme`; only the token
+  colors come from these static files.

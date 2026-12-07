@@ -23,7 +23,7 @@ object CrashReporter {
                 val writer = StringWriter()
                 error.printStackTrace(PrintWriter(writer))
                 val report = "GitHub Tools crash\n" +
-                    "Time: $Date()\n" +
+                    "Time: ${Date()}\n" +
                     "Thread: ${thread.name}\n\n" +
                     writer.toString()
                 context.openFileOutput(FILE_NAME, Context.MODE_PRIVATE).use {

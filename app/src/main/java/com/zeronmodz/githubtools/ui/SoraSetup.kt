@@ -1,6 +1,7 @@
 package com.zeronmodz.githubtools.ui
 
 import android.content.Context
+import io.github.rosemoe.sora.lang.Language
 import io.github.rosemoe.sora.langs.java.JavaLanguage
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
@@ -10,9 +11,9 @@ import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
 import io.github.rosemoe.sora.langs.textmate.registry.dsl.languages
 import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
-import io.github.rosemoe.sora.langs.textmate.registry.provider.IThemeSource
-import io.github.rosemoe.sora.langs.Language
+import org.eclipse.tm4e.core.registry.IThemeSource
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import java.nio.charset.StandardCharsets
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -114,7 +115,7 @@ object SoraSetup {
             ?: return
         ThemeRegistry.getInstance().loadTheme(
             ThemeModel(
-                IThemeSource.fromInputStream(stream, path, null), name
+                IThemeSource.fromInputStream(stream, path, StandardCharsets.UTF_8), name
             ).apply { this.isDark = isDark }
         )
     }
@@ -159,6 +160,10 @@ fun languageForPath(path: String): Language? {
     return null
 }
 
+/** EditorColorScheme's (Boolean) constructor is protected in 0.24.4, so a dark
+ * scheme needs a tiny subclass. The public no-arg constructor is light. */
+private class DarkEditorColorScheme : EditorColorScheme(true)
+
 /**
  * Builds a sora color scheme from the *current* Material 3
  * ColorScheme, so dynamic color, the chosen seed colour and AMOLED
@@ -173,7 +178,7 @@ fun buildSoraScheme(colors: ColorScheme, isDark: Boolean): EditorColorScheme {
         SoraSetup.selectTheme(isDark)
         TextMateColorScheme.create(ThemeRegistry.getInstance())
     } else {
-        EditorColorScheme(isDark)
+        if (isDark) DarkEditorColorScheme() else EditorColorScheme()
     }
     fun c(color: Color) = color.toArgb()
     scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, c(colors.background))

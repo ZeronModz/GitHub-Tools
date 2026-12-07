@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.zeronmodz.githubtools"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.zeronmodz.githubtools"

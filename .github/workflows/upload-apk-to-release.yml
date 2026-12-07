@@ -1,4 +1,4 @@
-name: Upload APK to v1.0 release
+name: Upload APK to v1.1 release
 on:
   workflow_dispatch:
 permissions:
@@ -9,15 +9,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download APK artifact from run 8
+        with:
+          fetch-depth: 0
+      - name: Download APK artifact from run 47923707776
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 47907077393 --name GitHubTools-debug-apk --dir apk-out
+          gh run download 47923707776 --name GitHubTools-debug-apk --dir apk-out
           ls -la apk-out
-          mv apk-out/app-debug.apk GitHubTools-v1.0.apk
-          ls -la GitHubTools-v1.0.apk
-      - name: Upload APK to the v1.0 release
+          mv apk-out/app-debug.apk GitHubTools-v1.1.apk
+          ls -la GitHubTools-v1.1.apk
+      - name: Create source zip of the exact built commit
+        run: |
+          git archive --format=zip --prefix=GitHub-Tools-v1.1/ -o GitHubTools-v1.1-source.zip 31f9ad8453e91dea3b99aa53e3e6beb690cc6ab3
+          ls -la GitHubTools-v1.1-source.zip
+      - name: Create draft v1.1 release with APK + source
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload v1.0 GitHubTools-v1.0.apk --clobber
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > NOTES.md <<'EOF'
+          GitHub Tools v1.1 — fixes from your v1.0 phone test, sora code editor, background uploads, media previewers.
+
+          Fixed from v1.0 testing:
+          - Public/Private badge no longer wraps letter by letter
+          - Repo descriptions no longer show literal null
+          - Creating a repository no longer crashes; the dialog waits for the result and the new repo appears at once
+          - Back inside a folder goes up one level instead of jumping to the repo list
+          - Changes refresh immediately everywhere (stars, repos, files); refresh no longer flashes the list empty
+          - If the app ever crashes, it saves a crash report you can copy and send
+
+          New:
+          - sora-editor code editor + previewer (v0.24.4) with syntax highlighting, themed to match the app's Material colors
+          - Background uploads (WorkManager): uploads keep going when you leave the app and resume where they stopped; finished files are never uploaded again
+          - Image previewer (pinch to zoom), video/audio player, PDF viewer
+          - Settings: battery-optimisation status + opt-in so the system does not pause uploads
+
+          Built from commit 31f9ad8. Debug build, as before.
+          EOF
+          gh release create v1.1 GitHubTools-v1.1.apk GitHubTools-v1.1-source.zip --draft --target 31f9ad8453e91dea3b99aa53e3e6beb690cc6ab3 --title "GitHub Tools v1.1" --notes-file NOTES.md

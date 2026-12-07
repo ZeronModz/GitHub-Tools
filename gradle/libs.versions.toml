@@ -6,6 +6,10 @@
 # even known-good artifacts through this VM's egress proxy, so do
 # not use it as the check). See REPORT.md for the full list.
 agp = "9.3.3"
+# Kotlin version for the Compose Compiler plugin only (2.2.20 marker
+# verified 200 on repo.maven.apache.org, 2026-12-07). NEVER add an
+# org.jetbrains.kotlin.android plugin entry — AGP 9 rejects it (run #1).
+kotlin = "2.2.20"
 composeBom = "2026.12.00"
 coreKtx = "1.19.1"
 activityCompose = "1.11.0"
@@ -61,3 +65,7 @@ shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+# Compose Compiler Gradle plugin — REQUIRED since Kotlin 2.0 when
+# compose is enabled (CI run #2 failed without it). This is NOT the
+# org.jetbrains.kotlin.android plugin (never apply that with AGP 9).
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

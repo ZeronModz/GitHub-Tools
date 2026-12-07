@@ -1,0 +1,29 @@
+# Android / Gradle
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+*.hprof
+
+# APKs and outputs (built by CI, not committed)
+*.apk
+*.aab
+*.apks
+
+# Keystore — never commit a real one
+*.jks
+*.keystore
+app/release.keystore
+app/release.keystore.enc.b64
+
+# The GitHub token lives in EncryptedSharedPreferences on the device
+# only; nothing token-related is ever written to this repo.
+
+# Local toolchain notes (not part of the app)
+*.log

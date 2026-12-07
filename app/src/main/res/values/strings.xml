@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GitHub Tools</string>
+    <string name="auth_title">Connect GitHub</string>
+    <string name="auth_subtitle">Your token is stored encrypted on this device only. It is never sent anywhere except api.github.com.</string>
+    <string name="repos_title">Repositories</string>
+    <string name="settings_title">Settings</string>
+    <string name="upload_title">Upload</string>
+    <string name="editor_title">Edit file</string>
+    <string name="viewer_title">View file</string>
+</resources>

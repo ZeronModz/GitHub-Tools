@@ -1,0 +1,658 @@
+package com.zeronmodz.githubtools.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zeronmodz.githubtools.GitHubViewModel
+import com.zeronmodz.githubtools.data.TreeEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// ------------------------------------------------------------------
+// Repo browser (folder tree)
+// ------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowserScreen(
+    viewModel: GitHubViewModel,
+    onOpenFile: () -> Unit,
+    onEdit: () -> Unit,
+    onUpload: () -> Unit,
+    onBack: () -> Unit
+) {
+    val repo by viewModel.currentRepo.collectAsState()
+    val branches by viewModel.branches.collectAsState()
+    val branch by viewModel.currentBranch.collectAsState()
+    val dir by viewModel.currentDir.collectAsState()
+    val loading by viewModel.browserLoading.collectAsState()
+    val error by viewModel.browserError.collectAsState()
+    var filter by remember { mutableStateOf("") }
+    var branchMenu by remember { mutableStateOf(false) }
+    var itemMenu by remember { mutableStateOf<TreeEntry?>(null) }
+    var showNewFile by remember { mutableStateOf(false) }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf<TreeEntry?>(null) }
+    var confirmDelete by remember { mutableStateOf<TreeEntry?>(null) }
+    var snack by remember { mutableStateOf<String?>(null) }
+
+    val tree by viewModel.tree.collectAsState()
+    val children = remember(tree, dir, filter) {
+        viewModel.childrenOf(dir).filter {
+            filter.isBlank() || it.name.contains(filter, ignoreCase = true)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        repo?.fullName ?: "Repository",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { viewModel.loadTree() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
+                    IconButton(onClick = onUpload) {
+                        Icon(Icons.Filled.Upload, contentDescription = "Upload")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+        ) {
+            // Branch selector
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Branch:", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.width(8.dp))
+                Box {
+                    OutlinedTextField(
+                        value = branch,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(onClick = { branchMenu = true }) {
+                                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Branches")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { branchMenu = true }
+                    )
+                    DropdownMenu(expanded = branchMenu, onDismissRequest = { branchMenu = false }) {
+                        branches.forEach { b ->
+                            DropdownMenuItem(
+                                text = { Text(b) },
+                                onClick = {
+                                    branchMenu = false
+                                    viewModel.switchBranch(b)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Breadcrumbs
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                TextButton(onClick = { viewModel.openDir("") }) { Text("Root") }
+                if (dir.isNotEmpty()) {
+                    var acc = ""
+                    dir.split("/").forEach { segment ->
+                        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        acc = if (acc.isEmpty()) segment else "$acc/$segment"
+                        val target = acc
+                        TextButton(onClick = { viewModel.openDir(target) }) { Text(segment) }
+                    }
+                }
+            }
+
+            // New file / folder + filter
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showNewFile = true }) {
+                    Icon(Icons.Filled.NoteAdd, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("File")
+                }
+                Button(onClick = { showNewFolder = true }) {
+                    Icon(Icons.Filled.CreateNewFolder, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Folder")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                label = { Text("Filter in this folder") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (error != null) ErrorText(error!!)
+            if (snack != null) Text(snack!!, color = MaterialTheme.colorScheme.primary)
+
+            if (loading && children.isEmpty()) {
+                LoadingBox()
+            } else if (children.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("This folder is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(children, key = { it.path }) { entry ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (entry.isFolder) {
+                                        viewModel.openDir(entry.path)
+                                    } else {
+                                        viewModel.openFile(entry.path)
+                                        onOpenFile()
+                                    }
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Icon(
+                                if (entry.isFolder) Icons.Filled.Folder else Icons.Filled.InsertDriveFile,
+                                contentDescription = null,
+                                tint = if (entry.isFolder) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyLarge)
+                                if (!entry.isFolder && entry.size != null) {
+                                    Text(formatSize(entry.size), style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { itemMenu = entry }) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "Actions")
+                                }
+                                DropdownMenu(
+                                    expanded = itemMenu?.path == entry.path,
+                                    onDismissRequest = { itemMenu = null }
+                                ) {
+                                    if (!entry.isFolder) {
+                                        DropdownMenuItem(
+                                            text = { Text("Edit") },
+                                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                            onClick = {
+                                                itemMenu = null
+                                                viewModel.startEditing(entry.path, isNew = false)
+                                                onEdit()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Rename") },
+                                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                            onClick = {
+                                                itemMenu = null
+                                                showRename = entry
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Delete") },
+                                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                        onClick = {
+                                            itemMenu = null
+                                            confirmDelete = entry
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
+
+    if (showNewFile) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewFile = false },
+            title = { Text("New file") },
+            text = {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("File name, e.g. README.md") }, singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        showNewFile = false
+                        val path = if (dir.isEmpty()) name.trim() else "$dir/${name.trim()}"
+                        viewModel.startEditing(path, isNew = true)
+                        onEdit()
+                    }
+                ) { Text("Create & edit") }
+            },
+            dismissButton = { TextButton(onClick = { showNewFile = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showNewFolder) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewFolder = false },
+            title = { Text("New folder") },
+            text = {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("Folder name") }, singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        showNewFolder = false
+                        val path = if (dir.isEmpty()) name.trim() else "$dir/${name.trim()}"
+                        viewModel.createFolder(path) { err ->
+                            snack = err ?: "Folder created"
+                        }
+                    }
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewFolder = false }) { Text("Cancel") } }
+        )
+    }
+
+    showRename?.let { entry ->
+        var name by remember { mutableStateOf(entry.name) }
+        AlertDialog(
+            onDismissRequest = { showRename = null },
+            title = { Text("Rename ${entry.name}") },
+            text = {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("New name") }, singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank() && name != entry.name,
+                    onClick = {
+                        showRename = null
+                        val parent = entry.path.substringBeforeLast('/', "")
+                        val newPath = if (parent.isEmpty()) name.trim() else "$parent/${name.trim()}"
+                        viewModel.renameFile(entry.path, newPath) { err ->
+                            snack = err ?: "Renamed"
+                        }
+                    }
+                ) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { showRename = null }) { Text("Cancel") } }
+        )
+    }
+
+    confirmDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(if (entry.isFolder) "Delete folder ${entry.name}?" else "Delete ${entry.name}?") },
+            text = {
+                Text(
+                    if (entry.isFolder) "Everything inside this folder will be deleted in one commit."
+                    else "This file will be deleted."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    if (entry.isFolder) {
+                        viewModel.deleteFolder(entry.path) { err -> snack = err ?: "Folder deleted" }
+                    } else {
+                        viewModel.deleteFile(entry.path, entry.sha) { err -> snack = err ?: "File deleted" }
+                    }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+// ------------------------------------------------------------------
+// File viewer (syntax-highlighted, line numbers)
+// ------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FileViewerScreen(
+    viewModel: GitHubViewModel,
+    onEdit: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val repo by viewModel.currentRepo.collectAsState()
+    val branch by viewModel.currentBranch.collectAsState()
+    val file by viewModel.viewingFile.collectAsState()
+    val loading by viewModel.viewerLoading.collectAsState()
+    val error by viewModel.viewerError.collectAsState()
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var downloadError by remember { mutableStateOf<String?>(null) }
+
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        if (uri == null || file == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            try {
+                val bytes = file.bytes ?: repo?.let {
+                    viewModel.api.downloadRaw(it.ownerLogin, it.name, file.path, branch)
+                } ?: ByteArray(0)
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { downloadError = e.message ?: "Download failed" }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        file?.path?.substringAfterLast('/') ?: "File",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (file?.bytes != null) {
+                        IconButton(onClick = {
+                            val bytes = file?.bytes
+                            if (bytes != null) {
+                                clipboard.setText(AnnotatedString(bytes.decodeToString()))
+                            }
+                        }) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy")
+                        }
+                    }
+                    IconButton(onClick = {
+                        saveLauncher.launch(file?.path?.substringAfterLast('/') ?: "file")
+                    }) {
+                        Icon(Icons.Filled.Download, contentDescription = "Download")
+                    }
+                    if (file?.bytes != null && file?.isBinary == false) {
+                        IconButton(onClick = {
+                            viewModel.startEditing(file.path, isNew = false)
+                            onEdit()
+                        }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit")
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+        ) {
+            when {
+                loading -> LoadingBox()
+                error != null -> ErrorText(error!!)
+                downloadError != null -> ErrorText(downloadError!!)
+                file == null -> Text("No file selected.")
+                file!!.isBinary || file!!.bytes == null -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Filled.InsertDriveFile, contentDescription = null, modifier = Modifier.size(64.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Binary or large file", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${file!!.path}\n${formatSize(file!!.size)} — too large or binary to preview here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(onClick = {
+                            saveLauncher.launch(file!!.path.substringAfterLast('/'))
+                        }) { Text("Download file") }
+                    }
+                }
+                else -> {
+                    val colors = MaterialTheme.colorScheme
+                    val palette = CodePalette(
+                        keyword = colors.primary,
+                        string = colors.tertiary,
+                        comment = colors.onSurfaceVariant,
+                        number = colors.secondary,
+                        punctuation = colors.onSurface,
+                        plain = colors.onSurface
+                    )
+                    val contentBytes = file!!.bytes ?: ByteArray(0)
+                    val code = contentBytes.decodeToString()
+                    val highlighted = highlightCode(
+                        withLineNumbers(code), languageFor(file!!.path), palette
+                    )
+                    val vScroll = rememberScrollState()
+                    val hScroll = rememberScrollState()
+                    Text(
+                        text = highlighted,
+                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(vScroll)
+                            .horizontalScroll(hScroll)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------
+// Code editor
+// ------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
+    val path by viewModel.editorPath.collectAsState()
+    val text by viewModel.editorText.collectAsState()
+    val isNew by viewModel.editorIsNew.collectAsState()
+    val busy by viewModel.editorBusy.collectAsState()
+    val viewingFile by viewModel.viewingFile.collectAsState()
+    var showSave by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    // If the editor opened before the file finished loading, fill the
+    // text once the viewer fetch lands.
+    LaunchedEffect(viewingFile) {
+        val content = viewingFile
+        val bytes = content?.bytes
+        if (content != null && content.path == path && !isNew &&
+            text.isEmpty() && bytes != null
+        ) {
+            viewModel.setEditorText(bytes.decodeToString())
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${text.count { it == '\n' } + 1} lines · ${if (isNew) "new file" else "editing"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onDone) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showSave = true },
+                        enabled = !busy
+                    ) {
+                        if (busy) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        else Icon(Icons.Filled.Check, contentDescription = "Save")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+        ) {
+            if (saveError != null) ErrorText(saveError!!)
+            BasicTextField(
+                value = text,
+                onValueChange = { viewModel.setEditorText(it) },
+                textStyle = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    if (showSave) {
+        var message by remember {
+            mutableStateOf(
+                if (isNew) "Create $path via GitHub Tools" else "Update $path via GitHub Tools"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showSave = false },
+            title = { Text("Commit message") },
+            text = {
+                OutlinedTextField(
+                    value = message, onValueChange = { message = it },
+                    label = { Text("Message") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSave = false
+                    viewModel.saveEditedFile(message) { err ->
+                        if (err == null) onDone() else saveError = err
+                    }
+                }) { Text("Save & commit") }
+            },
+            dismissButton = { TextButton(onClick = { showSave = false }) { Text("Cancel") } }
+        )
+    }
+}

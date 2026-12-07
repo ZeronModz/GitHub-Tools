@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The GitHub token lives in EncryptedSharedPreferences and must
+     NEVER leave the device in a backup. Exclude the whole shared_prefs
+     dir (the token file is the only prefs file besides DataStore, and
+     DataStore holds only theme choices). -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>

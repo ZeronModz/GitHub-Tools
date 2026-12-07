@@ -1,0 +1,65 @@
+[versions]
+# Proven base copied from Zr Remote v1.38 (libs.versions.toml there):
+# AGP 9.3.3 + core-ktx 1.19.1. Everything else below was verified to
+# exist on 2026-12-07 (dl.google.com for Google artifacts,
+# repo.maven.apache.org for JetBrains ones — repo1.maven.org 404s
+# even known-good artifacts through this VM's egress proxy, so do
+# not use it as the check). See REPORT.md for the full list.
+agp = "9.3.3"
+kotlin = "2.2.20"
+composeBom = "2026.12.00"
+coreKtx = "1.19.1"
+activityCompose = "1.11.0"
+lifecycleViewmodelCompose = "2.9.4"
+navigationCompose = "2.9.4"
+okhttp = "4.12.0"
+coroutines = "1.10.2"
+securityCrypto = "1.0.0"
+datastore = "1.1.7"
+coil = "2.7.0"
+shizuku = "13.1.5"
+documentfile = "1.1.0"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycleViewmodelCompose" }
+androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
+# Compose BOM manages all androidx.compose.* versions (material3 1.5.0
+# in BOM 2026.12.00).
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+# OkHttp 4.12.0 — direct GitHub REST calls (no Retrofit: the API
+# surface is small and org.json parsing keeps the dependency set
+# minimal and the build fast).
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+# EncryptedSharedPreferences for the GitHub token (stable 1.0.0).
+androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
+# DataStore Preferences for theme / seed colour / OAuth client id.
+# NOTE (verified 2026-12-07): DataStore 1.1.x is a Kotlin
+# Multiplatform artifact — androidx.datastore:datastore-preferences
+# alone ships only a manifest-only aar; the Android classes live in
+# datastore-preferences-android (HEAD 200 on dl.google.com). Depend
+# on the -android coordinate directly so CI never has to guess the
+# variant from Gradle module metadata.
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences-android", version.ref = "datastore" }
+# Avatar images only.
+coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
+# Shizuku — OPTIONAL, guarded in code (ShizukuHelper). The app works
+# fully without Shizuku via SAF. Shizuku does NOT speed up uploads.
+# Two artifacts: api (client calls) + provider (the manifest
+# ContentProvider Shizuku uses to find the app). Verified 2026-12-07
+# with javap against the real aars: Shizuku.pingBinder(),
+# checkSelfPermission(), requestPermission(int) are in api 13.1.5;
+# rikka.shizuku.ShizukuProvider is ONLY in provider 13.1.5.
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

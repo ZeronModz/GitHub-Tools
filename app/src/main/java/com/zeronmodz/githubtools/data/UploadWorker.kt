@@ -1,0 +1,245 @@
+package com.zeronmodz.githubtools.data
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import com.zeronmodz.githubtools.MainActivity
+
+/**
+ * Background upload worker (WorkManager).
+ *
+ * - Runs as a foreground service (dataSync) with a progress
+ *   notification, so the upload keeps going when the app is in the
+ *   background.
+ * - The job is persisted in [UploadJobStore]: after EVERY file the
+ *   worker saves the blob sha, so if the app is killed, the phone
+ *   restarts, or the network drops, WorkManager re-runs the worker
+ *   and it resumes from the files that are not DONE yet — the
+ *   finished files are never uploaded again.
+ * - Holds a partial wake lock while uploading so the CPU does not
+ *   sleep mid-upload.
+ * - When the last blob is done it creates ONE tree + ONE commit and
+ *   moves the branch ref, exactly like the old in-app upload did.
+ */
+class UploadWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    companion object {
+        const val KEY_JOB_ID = "job_id"
+        const val CHANNEL_ID = "github_tools_uploads"
+        private const val MAX_ATTEMPTS = 3
+    }
+
+    private val store = UploadJobStore(applicationContext)
+
+    private fun notificationId(jobId: String) = jobId.hashCode()
+
+    private fun notificationManager(): NotificationManager =
+        applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun ensureChannel() {
+        val manager = notificationManager()
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "Uploads",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "GitHub Tools file upload progress"
+                }
+            )
+        }
+    }
+
+    private fun progressNotification(job: UploadJob): Notification {
+        ensureChannel()
+        val done = job.doneCount
+        val total = job.files.size
+        val current = job.files.firstOrNull { it.state == UploadFileState.UPLOADING }
+            ?.relativePath ?: ""
+        val openApp = PendingIntent.getActivity(
+            applicationContext,
+            0,
+            Intent(applicationContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setContentTitle("Uploading to ${job.repo}")
+            .setContentText("$done of $total files" + if (current.isNotEmpty()) " · $current" else "")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentIntent(openApp)
+            .setProgress(total, done, false)
+            .setOngoing(true)
+            .build()
+    }
+
+    /** Posts the progress notification (same id as the foreground one,
+        so it updates in place). Plain call — usable from the
+        non-suspending per-file callback. */
+    private fun postProgressNotification(job: UploadJob) {
+        notificationManager().notify(notificationId(job.id), progressNotification(job))
+    }
+
+    private fun doneNotification(job: UploadJob) {
+        ensureChannel()
+        val openApp = PendingIntent.getActivity(
+            applicationContext,
+            0,
+            Intent(applicationContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setContentTitle("Upload complete — ${job.repo}")
+            .setContentText("${job.files.size} files uploaded in one commit.")
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        notificationManager().notify(notificationId(job.id), notification)
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val jobId = inputData.getString(KEY_JOB_ID) ?: ""
+        val job = store.get(jobId)
+        val notification = job?.let { progressNotification(it) }
+            ?: NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setContentTitle("Uploading to GitHub")
+                .setSmallIcon(android.R.drawable.stat_sys_upload)
+                .build()
+        return ForegroundInfo(notificationId(jobId), notification)
+    }
+
+    override suspend fun doWork(): Result {
+        val jobId = inputData.getString(KEY_JOB_ID) ?: return Result.failure()
+        var job = store.get(jobId) ?: return Result.failure()
+        setForeground(getForegroundInfo())
+
+        val powerManager = applicationContext
+            .getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK, "GitHubTools:upload-$jobId"
+        )
+        wakeLock.acquire(10 * 60 * 1000L)
+        try {
+            val tokenStore = TokenStore(applicationContext)
+            val api = GitHubApi { tokenStore.token }
+            job = job.copy(state = JobState.RUNNING, error = null)
+            store.save(job)
+
+            val files = job.files.map { jobFile ->
+                LocalFile(
+                    relativePath = jobFile.relativePath,
+                    displayName = jobFile.relativePath.substringAfterLast('/'),
+                    size = jobFile.size,
+                    uri = jobFile.uriString?.let { Uri.parse(it) },
+                    inMemoryBytes = jobFile.inMemoryBase64?.let {
+                        Base64.decode(it, Base64.DEFAULT)
+                    }
+                )
+            }
+            val existingShas = job.files
+                .mapNotNull { f -> f.blobSha?.let { f.relativePath to it } }
+                .toMap()
+
+            val (blobShas, _) = BulkUploader.uploadBlobs(
+                api = api,
+                context = applicationContext,
+                owner = job.owner,
+                repo = job.repo,
+                files = files,
+                existingShas = existingShas,
+                onFileState = { path, state, error, sha ->
+                    if (isStopped) return@uploadBlobs
+                    // Persist EVERY file's state + sha the moment it
+                    // lands — this is the resume point. If the app is
+                    // killed a second later, the next run skips it.
+                    val current = store.get(jobId) ?: return@uploadBlobs
+                    val updatedFiles = current.files.map { f ->
+                        if (f.relativePath == path) {
+                            f.copy(
+                                state = state,
+                                error = error,
+                                blobSha = sha ?: f.blobSha
+                            )
+                        } else {
+                            f
+                        }
+                    }
+                    store.save(current.copy(files = updatedFiles))
+                    // Refresh the foreground notification with the new
+                    // progress (same id, updates in place).
+                    postProgressNotification(current.copy(files = updatedFiles))
+                }
+            )
+            if (isStopped) return Result.retry()
+
+            // Re-read the persisted job (its per-file states + shas
+            // were saved by the callback above).
+            job = store.get(jobId) ?: job
+            val failedPaths = job.files
+                .filter { it.state == UploadFileState.FAILED }
+                .map { it.relativePath }
+
+            if (failedPaths.isNotEmpty()) {
+                // Do NOT commit a partial upload: the user retries and
+                // only the failed files are uploaded (the DONE shas
+                // are already persisted).
+                job = job.copy(
+                    state = JobState.FAILED,
+                    error = "${failedPaths.size} of ${job.files.size} files failed. " +
+                        "Retry uploads only the failed files."
+                )
+                store.save(job)
+                return Result.success()
+            }
+
+            val result = BulkUploader.commitFiles(
+                api = api,
+                owner = job.owner,
+                repo = job.repo,
+                branch = job.branch,
+                targetDir = job.targetDir,
+                files = files,
+                blobShas = blobShas,
+                commitMessage = job.commitMessage
+            )
+            job = job.copy(
+                state = JobState.DONE,
+                commitSha = result.commitSha,
+                commitUrl = result.commitUrl
+            )
+            store.save(job)
+            doneNotification(job)
+            return Result.success()
+        } catch (e: Exception) {
+            if (isStopped) return Result.retry()
+            if (runAttemptCount < MAX_ATTEMPTS) return Result.retry()
+            val current = store.get(jobId)
+            if (current != null) {
+                store.save(
+                    current.copy(
+                        state = JobState.FAILED,
+                        error = e.message ?: "Upload failed"
+                    )
+                )
+            }
+            return Result.success()
+        } finally {
+            if (wakeLock.isHeld) wakeLock.release()
+        }
+    }
+}

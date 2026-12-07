@@ -12,8 +12,8 @@ android {
         applicationId = "com.zeronmodz.githubtools"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildFeatures {
@@ -33,6 +33,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Required by sora language-textmate below API 33.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     packaging {
@@ -59,6 +61,20 @@ dependencies {
     // api = client calls, provider = manifest ContentProvider.
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Video/audio preview: Media3 ExoPlayer + PlayerView UI.
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
+    // Background uploads that survive the app being closed/killed:
+    // WorkManager foreground worker + a persisted job queue.
+    implementation(libs.androidx.work.runtime.ktx)
+    // sora-editor — the code editor + code previewer (see
+    // SORA-INTEGRATION.md). BOM pins the module versions.
+    implementation(platform(libs.sora.bom))
+    implementation(libs.sora.editor)
+    implementation(libs.sora.language.textmate)
+    implementation(libs.sora.language.java)
+    // Desugaring — mandatory for sora language-textmate below API 33.
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     // Jetpack Compose + Material 3 (versions from the BOM).
     implementation(platform(libs.androidx.compose.bom))

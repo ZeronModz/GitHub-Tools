@@ -1,27 +1,43 @@
 package com.zeronmodz.githubtools
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.zeronmodz.githubtools.data.BulkUploader
 import com.zeronmodz.githubtools.data.DeviceCode
 import com.zeronmodz.githubtools.data.FileContent
 import com.zeronmodz.githubtools.data.GhRepo
 import com.zeronmodz.githubtools.data.GhUser
 import com.zeronmodz.githubtools.data.GitHubApi
+import com.zeronmodz.githubtools.data.JobState
 import com.zeronmodz.githubtools.data.LocalFile
 import com.zeronmodz.githubtools.data.SettingsStore
 import com.zeronmodz.githubtools.data.TokenStore
 import com.zeronmodz.githubtools.data.TreeEntry
 import com.zeronmodz.githubtools.data.UploadFileProgress
 import com.zeronmodz.githubtools.data.UploadFileState
+import com.zeronmodz.githubtools.data.UploadJob
+import com.zeronmodz.githubtools.data.UploadJobStore
+import com.zeronmodz.githubtools.data.UploadWorker
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +68,58 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     val tokenStore = TokenStore(application)
     val settingsStore = SettingsStore(application)
     val api = GitHubApi { tokenStore.token }
+
+    /** Background upload jobs (persisted, resumable). */
+    val jobStore = UploadJobStore(application)
+    val uploadJobs: StateFlow<List<UploadJob>> = jobStore.jobs
+
+    /** Jobs already mirrored into the tree (loadTree runs once each). */
+    private val treeRefreshedForJobs = mutableSetOf<String>()
+    /** Jobs the user dismissed from the upload screen (stop mirroring). */
+    private val acknowledgedJobs = mutableSetOf<String>()
+
+    init {
+        // Mirror the latest background job for the open repo into the
+        // upload screen's state, and refresh the file tree once when
+        // a job for the open repo finishes — the new files appear
+        // without the user having to reload.
+        viewModelScope.launch {
+            jobStore.jobs.collect { jobs ->
+                val repo = _currentRepo.value ?: return@collect
+                val latest = jobs
+                    .filter { it.owner == repo.ownerLogin && it.repo == repo.name }
+                    .maxByOrNull { it.updatedAt } ?: return@collect
+                if (latest.id in acknowledgedJobs) return@collect
+                val progress = latest.files.map { f ->
+                    UploadFileProgress(f.relativePath, f.size, f.state, f.error)
+                }
+                when (latest.state) {
+                    JobState.QUEUED, JobState.RUNNING -> {
+                        _uploadState.value = UploadState.Running(
+                            latest.files.size, latest.doneCount,
+                            latest.failedCount, progress
+                        )
+                    }
+                    JobState.DONE -> {
+                        _uploadState.value = UploadState.Done(
+                            "${latest.files.size} files uploaded in one commit.",
+                            latest.commitUrl
+                        )
+                        if (treeRefreshedForJobs.add(latest.id)) loadTree()
+                    }
+                    JobState.FAILED -> {
+                        _uploadState.value = UploadState.Error(
+                            latest.error
+                                ?: "${latest.failedCount} of ${latest.files.size} files failed."
+                        )
+                    }
+                    JobState.CANCELLED -> {
+                        _uploadState.value = UploadState.Idle
+                    }
+                }
+            }
+        }
+    }
 
     // ------------------------------------------------------------------
     // Auth
@@ -177,17 +245,20 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         if (refresh) {
             reposPage = 1
             reposHasMore = true
-            _repos.value = emptyList()
+            // Do NOT clear _repos here: the old list stays visible while
+            // page 1 loads, then it is replaced — no flash to an empty
+            // screen, no spinner covering the list.
         }
         if (!reposHasMore) return
         _reposLoading.value = true
         _reposError.value = null
+        val replace = refresh
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val page = api.listRepos(reposPage)
                 if (page.size < 100) reposHasMore = false
                 reposPage++
-                _repos.update { it + page }
+                if (replace) _repos.value = page else _repos.update { it + page }
             } catch (e: Exception) {
                 _reposError.value = e.message ?: "Could not load repositories"
             } finally {
@@ -224,6 +295,16 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 api.setStarred(repo.ownerLogin, repo.name, starred)
+                // Update the list at once — the star icon and count must
+                // change immediately, not only after a manual reload.
+                _repos.update { list ->
+                    list.map {
+                        if (it.id == repo.id) it.copy(
+                            stars = if (starred) it.stars + 1
+                            else (it.stars - 1).coerceAtLeast(0)
+                        ) else it
+                    }
+                }
                 withContext(Dispatchers.Main) { onDone(null) }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { onDone(e.message ?: "Star failed") }
@@ -478,43 +559,73 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         _uploadState.value = UploadState.Idle
         _bulkFiles.value = emptyList()
         _bulkProgress.value = mutableMapOf()
+        // Stop mirroring the latest job into the upload state until a
+        // new job starts — otherwise Dismiss would bounce straight
+        // back to the job's Done/Error state.
+        val repo = _currentRepo.value
+        jobStore.jobs.value
+            .filter { it.owner == repo?.ownerLogin && it.repo == repo?.name }
+            .forEach { acknowledgedJobs += it.id }
     }
 
-    /** Single file from the file manager. Small = Contents API, large = blob/commit path. */
+    /** Single file, as a one-file background job: the same resumable
+        path as bulk uploads, so it also survives the app closing. */
     fun uploadSingleFile(uri: Uri, fileName: String, targetDir: String, onDone: (String?) -> Unit) {
         val repo = _currentRepo.value ?: return
-        _uploadState.value = UploadState.Collecting("Reading file…")
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val bytes = getApplication<Application>().contentResolver
-                    .openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("Could not read $fileName")
-                val targetPath = targetDir.trim('/').let {
-                    if (it.isEmpty()) fileName else "$it/$fileName"
-                }
-                _uploadState.value = UploadState.Collecting("Uploading $fileName…")
-                if (bytes.size <= 1024 * 1024) {
-                    api.putFileContent(
-                        repo.ownerLogin, repo.name, targetPath, _currentBranch.value,
-                        bytes, "Upload $fileName via GitHub Tools", null
-                    )
-                } else {
-                    BulkUploader.uploadSingleLargeFile(
-                        api, getApplication(), repo.ownerLogin, repo.name,
-                        _currentBranch.value, targetPath, bytes,
-                        "Upload $fileName via GitHub Tools"
-                    )
-                }
-                loadTree()
-                _uploadState.value = UploadState.Done(
-                    "$fileName uploaded to $targetPath",
-                    "https://github.com/${repo.ownerLogin}/${repo.name}/blob/${_currentBranch.value}/$targetPath"
+        val app = getApplication<Application>()
+        // Keep the read permission so the background worker can still
+        // read the file if the app is killed mid-upload.
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+            // Some providers do not grant persistable permission; the
+            // upload still works while the app is alive.
+        }
+        val size = queryFileSize(uri)
+        if (size > BulkUploader.MAX_BLOB_BYTES) {
+            onDone("File is over GitHub's 100 MB blob limit")
+            return
+        }
+        val targetPath = targetDir.trim('/').let {
+            if (it.isEmpty()) fileName else "$it/$fileName"
+        }
+        // targetDir is "" here on purpose: the file's relativePath is
+        // already the full target path, and commitFiles prefixes it
+        // with targetDir — a non-empty one would double the folder.
+        val job = UploadJob.fromLocalFiles(
+            id = UUID.randomUUID().toString(),
+            kind = "single",
+            owner = repo.ownerLogin,
+            repo = repo.name,
+            branch = _currentBranch.value,
+            targetDir = "",
+            commitMessage = "Upload $fileName via GitHub Tools",
+            files = listOf(
+                LocalFile(
+                    relativePath = targetPath,
+                    displayName = fileName,
+                    size = size,
+                    uri = uri
                 )
-                withContext(Dispatchers.Main) { onDone(null) }
-            } catch (e: Exception) {
-                _uploadState.value = UploadState.Error(e.message ?: "Upload failed")
-                withContext(Dispatchers.Main) { onDone(e.message ?: "Upload failed") }
-            }
+            )
+        )
+        jobStore.save(job)
+        enqueueUploadJob(job.id)
+        _uploadState.value = UploadState.Collecting("Starting upload…")
+        onDone(null)
+    }
+
+    private fun queryFileSize(uri: Uri): Long {
+        return try {
+            getApplication<Application>().contentResolver
+                .query(uri, null, null, null, null)?.use { cursor ->
+                    val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (cursor.moveToFirst() && index >= 0) cursor.getLong(index) else -1L
+                } ?: -1L
+        } catch (e: Exception) {
+            -1L
         }
     }
 
@@ -543,64 +654,82 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Step 2 of bulk upload: blobs in parallel + one commit. */
+    /** Step 2 of bulk upload: save a resumable job and hand it to
+        WorkManager. The upload runs in the background from here —
+        the screen only watches the job's progress. */
     fun startBulkUpload(targetDir: String) {
         val repo = _currentRepo.value ?: return
         val files = _bulkFiles.value
         if (files.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val result = BulkUploader.uploadFolder(
-                    api = api,
-                    context = getApplication(),
-                    owner = repo.ownerLogin,
-                    repo = repo.name,
-                    branch = _currentBranch.value,
-                    targetDir = targetDir,
-                    files = files,
-                    commitMessage = "Upload $bulkRootName (${files.size} files) via GitHub Tools",
-                    onFileState = { path, state, error ->
-                        _bulkProgress.update { current ->
-                            val old = current[path]
-                            if (old == null) current else current + (path to old.copy(state = state, error = error))
-                        }
-                        _uploadState.value = UploadState.Running(
-                            total = files.size,
-                            done = _bulkProgress.value.values.count { it.state == UploadFileState.DONE },
-                            failed = _bulkProgress.value.values.count { it.state == UploadFileState.FAILED },
-                            files = _bulkProgress.value.values.sortedBy { it.relativePath }
-                        )
-                    }
-                )
-                loadTree()
-                _uploadState.value = if (result.failedFiles.isEmpty()) {
-                    UploadState.Done(
-                        "${result.uploadedFiles} files uploaded in one commit.",
-                        result.commitUrl
-                    )
-                } else {
-                    UploadState.Error(
-                        "${result.uploadedFiles} of ${result.totalFiles} uploaded. " +
-                            "Failed: ${result.failedFiles.joinToString(", ")}. Tap retry to try the failed files only."
-                    )
-                }
-            } catch (e: Exception) {
-                _uploadState.value = UploadState.Error(e.message ?: "Bulk upload failed")
-            }
-        }
+        val job = UploadJob.fromLocalFiles(
+            id = UUID.randomUUID().toString(),
+            kind = "bulk",
+            owner = repo.ownerLogin,
+            repo = repo.name,
+            branch = _currentBranch.value,
+            targetDir = targetDir,
+            commitMessage = "Upload $bulkRootName (${files.size} files) via GitHub Tools",
+            files = files
+        )
+        jobStore.save(job)
+        enqueueUploadJob(job.id)
+        _uploadState.value = UploadState.Running(
+            files.size, 0, 0,
+            files.map { UploadFileProgress(it.relativePath, it.size) }
+        )
     }
 
-    /** Retry only the files that failed last time. */
+    /** Retry only the files that failed last time. The job keeps its
+        DONE files' blob shas, so the retry uploads just the failures. */
     fun retryFailedBulkUpload(targetDir: String) {
-        val failedPaths = _bulkProgress.value.values
-            .filter { it.state == UploadFileState.FAILED }
-            .map { it.relativePath }.toSet()
-        val failedFiles = _bulkFiles.value.filter { it.relativePath in failedPaths }
-        if (failedFiles.isEmpty()) return
-        _bulkFiles.value = failedFiles
-        _bulkProgress.value = failedFiles.associate { file ->
-            file.relativePath to UploadFileProgress(file.relativePath, file.size)
-        }
-        startBulkUpload(targetDir)
+        val repo = _currentRepo.value ?: return
+        val job = jobStore.jobs.value
+            .filter { it.owner == repo.ownerLogin && it.repo == repo.name }
+            .maxByOrNull { it.updatedAt }
+            ?.takeIf { it.state == JobState.FAILED } ?: return
+        val reset = job.copy(
+            state = JobState.QUEUED,
+            error = null,
+            targetDir = targetDir,
+            files = job.files.map { f ->
+                if (f.state == UploadFileState.FAILED) {
+                    f.copy(state = UploadFileState.QUEUED, error = null)
+                } else {
+                    f
+                }
+            }
+        )
+        acknowledgedJobs.remove(job.id)
+        jobStore.save(reset)
+        enqueueUploadJob(job.id, replace = true)
+    }
+
+    private fun enqueueUploadJob(jobId: String, replace: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            .setInputData(workDataOf(UploadWorker.KEY_JOB_ID to jobId))
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            .addTag("github-tools-upload")
+            .build()
+        WorkManager.getInstance(getApplication()).enqueueUniqueWork(
+            jobId,
+            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            request
+        )
+    }
+
+    fun cancelUploadJob(jobId: String) {
+        WorkManager.getInstance(getApplication()).cancelUniqueWork(jobId)
+        jobStore.get(jobId)?.let { jobStore.save(it.copy(state = JobState.CANCELLED)) }
+    }
+
+    fun deleteUploadJob(jobId: String) {
+        WorkManager.getInstance(getApplication()).cancelUniqueWork(jobId)
+        jobStore.delete(jobId)
+        acknowledgedJobs.remove(jobId)
     }
 }

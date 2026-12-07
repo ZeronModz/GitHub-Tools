@@ -110,8 +110,8 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         val o = get("/user")
         return GhUser(
             login = o.optString("login"),
-            name = o.optString("name").ifBlank { null },
-            avatarUrl = o.optString("avatar_url").ifBlank { null },
+            name = optNullableString(o, "name"),
+            avatarUrl = optNullableString(o, "avatar_url"),
             publicRepos = o.optInt("public_repos"),
             followers = o.optInt("followers"),
             following = o.optInt("following")
@@ -133,19 +133,32 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     @Throws(IOException::class, ApiException::class)
     fun getRepo(owner: String, name: String): GhRepo = parseRepo(get("/repos/$owner/$name"))
 
+    /**
+     * Nullable string from a JSON object. Android's bundled org.json
+     * returns the LITERAL string "null" for a JSON null via optString,
+     * which used to leak into the UI as the text "null" (repo
+     * descriptions, languages) and into default_branch as "null"
+     * (a repo created without auto_init has no default branch yet,
+     * so opening it then tried to load branch "null" and failed).
+     */
+    private fun optNullableString(o: JSONObject, key: String): String? {
+        if (o.isNull(key)) return null
+        return o.optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
+
     private fun parseRepo(o: JSONObject): GhRepo = GhRepo(
         id = o.optLong("id"),
         name = o.optString("name"),
         fullName = o.optString("full_name"),
         ownerLogin = o.optJSONObject("owner")?.optString("login").orEmpty(),
-        description = o.optString("description").ifBlank { null },
+        description = optNullableString(o, "description"),
         private = o.optBoolean("private"),
         fork = o.optBoolean("fork"),
-        language = o.optString("language").ifBlank { null },
+        language = optNullableString(o, "language"),
         stars = o.optInt("stargazers_count"),
         forks = o.optInt("forks_count"),
         sizeKb = o.optInt("size"),
-        defaultBranch = o.optString("default_branch").ifBlank { "main" },
+        defaultBranch = optNullableString(o, "default_branch") ?: "main",
         updatedAt = o.optString("updated_at"),
         htmlUrl = o.optString("html_url")
     )

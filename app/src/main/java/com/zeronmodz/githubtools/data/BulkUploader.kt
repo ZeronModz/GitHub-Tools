@@ -106,25 +106,28 @@ object BulkUploader {
     }
 
     // ------------------------------------------------------------------
-    // 2+3. Upload blobs in parallel, then one tree + one commit
+    // 2. Upload blobs in parallel (resumable: files whose sha is
+    //    already known are skipped by the caller via [existingShas]).
     // ------------------------------------------------------------------
 
     /**
-     * Uploads [files] into [targetDir] ("" = repo root) on [branch].
-     * [onFileState] is called for every file as it starts/finishes/fails.
+     * Uploads blobs for [files] that have no entry in [existingShas],
+     * up to [MAX_PARALLEL_BLOBS] at a time. [onFileState] is called
+     * for every file as it starts/finishes/fails — the sha is passed
+     * on DONE so the caller can persist it immediately (that is what
+     * makes a killed upload resume without re-uploading files).
+     * Returns the full sha map (existing + newly uploaded) and the
+     * failed paths.
      */
-    suspend fun uploadFolder(
+    suspend fun uploadBlobs(
         api: GitHubApi,
         context: Context,
         owner: String,
         repo: String,
-        branch: String,
-        targetDir: String,
         files: List<LocalFile>,
-        commitMessage: String,
-        onFileState: (relativePath: String, state: UploadFileState, error: String?) -> Unit
-    ): BulkUploadResult {
-        require(files.isNotEmpty()) { "No files to upload" }
+        existingShas: Map<String, String>,
+        onFileState: (relativePath: String, state: UploadFileState, error: String?, sha: String?) -> Unit
+    ): Pair<Map<String, String>, List<String>> {
         val tooBig = files.filter { it.size > MAX_BLOB_BYTES }
         if (tooBig.isNotEmpty()) {
             throw IllegalArgumentException(
@@ -132,46 +135,59 @@ object BulkUploader {
                     tooBig.take(3).joinToString { it.relativePath }
             )
         }
-        val headSha = api.getBranchHeadSha(owner, repo, branch)
-        val baseTreeSha = api.getCommitTreeSha(owner, repo, headSha)
-
-        // Blobs in parallel, max 5 at a time.
-        val blobShas = mutableMapOf<String, String>()
+        val blobShas = existingShas.toMutableMap()
         val failed = mutableListOf<String>()
         val semaphore = Semaphore(MAX_PARALLEL_BLOBS)
         coroutineScope {
-            val jobs = files.map { file ->
-                async {
-                    semaphore.withPermit {
-                        onFileState(file.relativePath, UploadFileState.UPLOADING, null)
-                        try {
-                            val bytes = readBytes(context, file)
-                            val sha = api.createBlob(owner, repo, bytes)
-                            synchronized(blobShas) { blobShas[file.relativePath] = sha }
-                            onFileState(file.relativePath, UploadFileState.DONE, null)
-                        } catch (e: Exception) {
-                            synchronized(failed) { failed.add(file.relativePath) }
-                            onFileState(
-                                file.relativePath,
-                                UploadFileState.FAILED,
-                                e.message ?: "Upload failed"
-                            )
+            val jobs = files
+                .filter { it.relativePath !in existingShas }
+                .map { file ->
+                    async {
+                        semaphore.withPermit {
+                            onFileState(file.relativePath, UploadFileState.UPLOADING, null, null)
+                            try {
+                                val bytes = readBytes(context, file)
+                                val sha = api.createBlob(owner, repo, bytes)
+                                synchronized(blobShas) { blobShas[file.relativePath] = sha }
+                                onFileState(file.relativePath, UploadFileState.DONE, null, sha)
+                            } catch (e: Exception) {
+                                synchronized(failed) { failed.add(file.relativePath) }
+                                onFileState(
+                                    file.relativePath,
+                                    UploadFileState.FAILED,
+                                    e.message ?: "Upload failed",
+                                    null
+                                )
+                            }
                         }
                     }
                 }
-            }
             jobs.forEach { it.await() }
         }
-        if (failed.isNotEmpty()) {
-            return BulkUploadResult(
-                totalFiles = files.size,
-                uploadedFiles = blobShas.size,
-                failedFiles = failed.sorted(),
-                commitSha = null,
-                commitUrl = null
-            )
-        }
+        return blobShas.toMap() to failed.sorted()
+    }
 
+    // ------------------------------------------------------------------
+    // 3. One tree + one commit + move the branch ref.
+    // ------------------------------------------------------------------
+
+    /**
+     * Creates ONE tree from [blobShas], ONE commit on top of the
+     * branch head, and moves the branch ref to it. The repo history
+     * gets exactly one commit for the whole upload.
+     */
+    suspend fun commitFiles(
+        api: GitHubApi,
+        owner: String,
+        repo: String,
+        branch: String,
+        targetDir: String,
+        files: List<LocalFile>,
+        blobShas: Map<String, String>,
+        commitMessage: String
+    ): BulkUploadResult {
+        val headSha = api.getBranchHeadSha(owner, repo, branch)
+        val baseTreeSha = api.getCommitTreeSha(owner, repo, headSha)
         val prefix = targetDir.trim('/').let { if (it.isEmpty()) "" else "$it/" }
         val entries = files.map { file ->
             JSONObject()
@@ -190,36 +206,5 @@ object BulkUploader {
             commitSha = commitSha,
             commitUrl = "https://github.com/$owner/$repo/commit/$commitSha"
         )
-    }
-
-    /**
-     * Single large file upload (>1 MB) through the same blob/commit
-     * path, so big files do not hit the Contents API's size limits.
-     */
-    suspend fun uploadSingleLargeFile(
-        api: GitHubApi,
-        context: Context,
-        owner: String,
-        repo: String,
-        branch: String,
-        targetPath: String,
-        bytes: ByteArray,
-        commitMessage: String
-    ): String {
-        require(bytes.size.toLong() <= MAX_BLOB_BYTES) {
-            "File is over GitHub's 100 MB blob limit"
-        }
-        val headSha = api.getBranchHeadSha(owner, repo, branch)
-        val baseTreeSha = api.getCommitTreeSha(owner, repo, headSha)
-        val blobSha = api.createBlob(owner, repo, bytes)
-        val entry = JSONObject()
-            .put("path", targetPath.trim('/'))
-            .put("mode", "100644")
-            .put("type", "blob")
-            .put("sha", blobSha)
-        val treeSha = api.createTree(owner, repo, baseTreeSha, listOf(entry))
-        val commitSha = api.createCommit(owner, repo, commitMessage, treeSha, headSha)
-        api.updateBranchRef(owner, repo, branch, commitSha)
-        return commitSha
     }
 }

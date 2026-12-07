@@ -2,6 +2,7 @@ package com.zeronmodz.githubtools.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,10 +26,12 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.UploadState
+import com.zeronmodz.githubtools.data.JobState
 import com.zeronmodz.githubtools.data.UploadFileState
+import com.zeronmodz.githubtools.data.UploadJob
 
 private fun displayName(context: android.content.Context, uri: Uri): String {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -72,16 +77,39 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val dir by viewModel.currentDir.collectAsState()
     val uploadState by viewModel.uploadState.collectAsState()
     val bulkFiles by viewModel.bulkFiles.collectAsState()
+    val uploadJobs by viewModel.uploadJobs.collectAsState()
     var tab by remember { mutableStateOf(0) } // 0 = single file, 1 = whole folder
     var targetDir by remember(dir) { mutableStateOf(dir) }
     var singleUri by remember { mutableStateOf<Uri?>(null) }
     var singleName by remember { mutableStateOf("") }
     var singleError by remember { mutableStateOf<String?>(null) }
 
+    // Android 13+ needs this for upload notifications. The foreground
+    // notification still shows without it; this only asks once.
+    val requestNotifications = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* result ignored — uploads work either way */ }
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val pickFile = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            // Keep the permission so the background worker can still
+            // read the file if the app is killed mid-upload.
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (e: SecurityException) {
+                // Some providers do not grant persistable permission;
+                // the upload still works while the app is alive.
+            }
             singleUri = uri
             singleName = displayName(context, uri)
             singleError = null
@@ -165,6 +193,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Button(
                     onClick = {
                         val uri = singleUri ?: return@Button
+                        ensureNotificationPermission()
                         viewModel.uploadSingleFile(uri, singleName, targetDir) { err ->
                             singleError = err
                         }
@@ -172,7 +201,8 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     enabled = singleUri != null && uploadState !is UploadState.Collecting,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Upload file") }
-                if (singleError != null) ErrorText(singleError!!)
+                val singleErrorMessage = singleError
+                if (singleErrorMessage != null) ErrorText(singleErrorMessage)
             } else {
                 // ---------------- Whole folder (bulk) ----------------
                 OutlinedButton(
@@ -187,7 +217,8 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Text(
                     "The folder's exact structure — every subfolder, every file name — is recreated in the repo in ONE commit. " +
                         "Empty folders get a .gitkeep so they survive. .git is skipped. " +
-                        "Speed comes from 5 parallel blob uploads, not from Shizuku.",
+                        "Speed comes from 5 parallel blob uploads, not from Shizuku. " +
+                        "Uploads run in the background — you can leave the app, and if an upload stops it resumes from where it left off.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -200,7 +231,10 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = { viewModel.startBulkUpload(targetDir) },
+                        onClick = {
+                            ensureNotificationPermission()
+                            viewModel.startBulkUpload(targetDir)
+                        },
                         enabled = uploadState !is UploadState.Collecting,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Start bulk upload") }
@@ -298,6 +332,106 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     TextButton(onClick = { viewModel.clearUpload() }) { Text("Dismiss") }
                 }
                 is UploadState.Idle -> Unit
+            }
+
+            // ---------------- Background upload jobs ----------------
+            val jobsForRepo = uploadJobs
+                .filter { it.owner == repo?.ownerLogin && it.repo == repo?.name }
+                .sortedByDescending { it.updatedAt }
+            if (jobsForRepo.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Background uploads", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Uploads keep running when you leave the app. If one stops, it resumes from where it left off — finished files are never uploaded again.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    jobsForRepo.take(5).forEach { job ->
+                        UploadJobRow(job = job, viewModel = viewModel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${if (job.kind == "bulk") "Folder" else "File"} · ${job.files.size} files",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    when (job.state) {
+                        JobState.QUEUED -> "Queued"
+                        JobState.RUNNING -> "Uploading"
+                        JobState.DONE -> "Done"
+                        JobState.FAILED -> "Failed"
+                        JobState.CANCELLED -> "Cancelled"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when (job.state) {
+                        JobState.DONE -> MaterialTheme.colorScheme.primary
+                        JobState.FAILED -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = {
+                    if (job.files.isEmpty()) 0f
+                    else job.doneCount.toFloat() / job.files.size
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                "${job.doneCount} done · ${job.failedCount} failed · ${job.files.size} total",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (job.state == JobState.FAILED && job.error != null) {
+                Text(job.error, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (job.state == JobState.RUNNING || job.state == JobState.QUEUED) {
+                    OutlinedButton(onClick = { viewModel.cancelUploadJob(job.id) }) {
+                        Text("Cancel")
+                    }
+                }
+                if (job.state == JobState.FAILED) {
+                    Button(onClick = { viewModel.retryFailedBulkUpload(job.targetDir) }) {
+                        Text("Retry failed")
+                    }
+                }
+                if (job.state == JobState.DONE && job.commitUrl != null) {
+                    OutlinedButton(onClick = {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(job.commitUrl))
+                        )
+                    }) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("View commit")
+                    }
+                }
+                if (job.state == JobState.DONE ||
+                    job.state == JobState.FAILED ||
+                    job.state == JobState.CANCELLED
+                ) {
+                    TextButton(onClick = { viewModel.deleteUploadJob(job.id) }) {
+                        Text("Remove")
+                    }
+                }
             }
         }
     }

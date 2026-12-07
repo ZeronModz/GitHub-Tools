@@ -2,6 +2,7 @@ package com.zeronmodz.githubtools.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -35,7 +35,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,14 +66,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.zeronmodz.githubtools.GitHubViewModel
+import com.zeronmodz.githubtools.data.ThemeMode
 import com.zeronmodz.githubtools.data.TreeEntry
+import io.github.rosemoe.sora.widget.CodeEditor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -110,6 +112,20 @@ fun BrowserScreen(
         }
     }
 
+    // System back (and the top-bar back arrow) goes UP one folder
+    // first — only at the repo root does it leave the browser and go
+    // back to the repository list. Previously any back press inside a
+    // folder jumped straight out to the list.
+    BackHandler(enabled = dir.isNotEmpty()) { viewModel.goUp() }
+
+    // Snack messages clear themselves after a few seconds.
+    LaunchedEffect(snack) {
+        if (snack != null) {
+            delay(4000)
+            snack = null
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -120,7 +136,7 @@ fun BrowserScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (dir.isNotEmpty()) viewModel.goUp() else onBack() }) {
                         Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -215,8 +231,10 @@ fun BrowserScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (error != null) ErrorText(error!!)
-            if (snack != null) Text(snack!!, color = MaterialTheme.colorScheme.primary)
+            val browserErrorMessage = error
+            if (browserErrorMessage != null) ErrorText(browserErrorMessage)
+            val snackMessage = snack
+            if (snackMessage != null) Text(snackMessage, color = MaterialTheme.colorScheme.primary)
 
             if (loading && children.isEmpty()) {
                 LoadingBox()
@@ -428,6 +446,9 @@ fun FileViewerScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var downloadError by remember { mutableStateOf<String?>(null) }
+    val themeMode by viewModel.settingsStore.themeMode
+        .collectAsState(initial = ThemeMode.SYSTEM)
+    val isDark = effectiveDark(themeMode)
 
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -496,12 +517,30 @@ fun FileViewerScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
+            // Capture the states in locals: reading the StateFlow-backed
+            // properties again inside each branch could observe a
+            // different value mid-composition (e.g. file nulled by a
+            // fresh openFile call) and crash on !!.
+            val currentFile = file
+            val viewerErrorMessage = error
+            val downloadErrorMessage = downloadError
             when {
                 loading -> LoadingBox()
-                error != null -> ErrorText(error!!)
-                downloadError != null -> ErrorText(downloadError!!)
-                file == null -> Text("No file selected.")
-                file!!.isBinary || file!!.bytes == null -> {
+                viewerErrorMessage != null -> ErrorText(viewerErrorMessage)
+                downloadErrorMessage != null -> ErrorText(downloadErrorMessage)
+                currentFile == null -> Text("No file selected.")
+                // Media previews come before the binary branch: images,
+                // video, audio and PDFs are all "binary" to the Contents
+                // API, but they get a real previewer here.
+                isImageFile(currentFile.path) &&
+                    currentFile.size <= MEDIA_DOWNLOAD_LIMIT_BYTES ->
+                    ImagePreviewer(viewModel, currentFile)
+                isVideoFile(currentFile.path) || isAudioFile(currentFile.path) ->
+                    MediaPreviewer(viewModel, currentFile)
+                isPdfFile(currentFile.path) &&
+                    currentFile.size <= MEDIA_DOWNLOAD_LIMIT_BYTES ->
+                    PdfPreviewer(viewModel, currentFile)
+                currentFile.isBinary || currentFile.bytes == null -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxSize(),
@@ -512,40 +551,24 @@ fun FileViewerScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Text("Binary or large file", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${file!!.path}\n${formatSize(file!!.size)} — too large or binary to preview here.",
+                            "${currentFile.path}\n${formatSize(currentFile.size)} — too large or binary to preview here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = {
-                            saveLauncher.launch(file!!.path.substringAfterLast('/'))
+                            saveLauncher.launch(currentFile.path.substringAfterLast('/'))
                         }) { Text("Download file") }
                     }
                 }
                 else -> {
-                    val colors = MaterialTheme.colorScheme
-                    val palette = CodePalette(
-                        keyword = colors.primary,
-                        string = colors.tertiary,
-                        comment = colors.onSurfaceVariant,
-                        number = colors.secondary,
-                        punctuation = colors.onSurface,
-                        plain = colors.onSurface
-                    )
-                    val contentBytes = file!!.bytes ?: ByteArray(0)
-                    val code = contentBytes.decodeToString()
-                    val highlighted = highlightCode(
-                        withLineNumbers(code), languageFor(file!!.path), palette
-                    )
-                    val vScroll = rememberScrollState()
-                    val hScroll = rememberScrollState()
-                    Text(
-                        text = highlighted,
-                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(vScroll)
-                            .horizontalScroll(hScroll)
+                    // Text / code: sora-editor read-only previewer with
+                    // Material-matched theme + syntax highlighting.
+                    val contentBytes = currentFile.bytes ?: ByteArray(0)
+                    SoraCodePreviewer(
+                        filePath = currentFile.path,
+                        text = contentBytes.decodeToString(),
+                        isDark = isDark
                     )
                 }
             }
@@ -565,11 +588,16 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
     val isNew by viewModel.editorIsNew.collectAsState()
     val busy by viewModel.editorBusy.collectAsState()
     val viewingFile by viewModel.viewingFile.collectAsState()
+    val themeMode by viewModel.settingsStore.themeMode
+        .collectAsState(initial = ThemeMode.SYSTEM)
+    val isDark = effectiveDark(themeMode)
+    var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
     var showSave by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
     // If the editor opened before the file finished loading, fill the
-    // text once the viewer fetch lands.
+    // text once the viewer fetch lands. SoraCodeEditor picks the new
+    // text up — its editor is still empty at that point.
     LaunchedEffect(viewingFile) {
         val content = viewingFile
         val bytes = content?.bytes
@@ -599,6 +627,12 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { editorRef?.undo() }) {
+                        Icon(Icons.Filled.Undo, contentDescription = "Undo")
+                    }
+                    IconButton(onClick = { editorRef?.redo() }) {
+                        Icon(Icons.Filled.Redo, contentDescription = "Redo")
+                    }
                     IconButton(
                         onClick = { showSave = true },
                         enabled = !busy
@@ -614,18 +648,21 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
         ) {
-            if (saveError != null) ErrorText(saveError!!)
-            BasicTextField(
-                value = text,
-                onValueChange = { viewModel.setEditorText(it) },
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                modifier = Modifier.fillMaxSize()
+            val saveErrorMessage = saveError
+            if (saveErrorMessage != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    ErrorText(saveErrorMessage)
+                }
+            }
+            // sora-editor: line numbers, syntax highlighting, undo/redo,
+            // Material-matched theme. Keystrokes live in the editor,
+            // not in Compose state — save reads editor.text.
+            SoraCodeEditor(
+                filePath = path,
+                initialText = text,
+                isDark = isDark,
+                onEditorReady = { editorRef = it }
             )
         }
     }
@@ -648,6 +685,9 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     showSave = false
+                    // Read the live text from the editor, then save
+                    // through the same path as before.
+                    viewModel.setEditorText(editorRef?.text.toString() ?: text)
                     viewModel.saveEditedFile(message) { err ->
                         if (err == null) onDone() else saveError = err
                     }

@@ -1,8 +1,11 @@
 package com.zeronmodz.githubtools.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +60,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,9 +88,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.zeronmodz.githubtools.AuthState
 import com.zeronmodz.githubtools.GitHubViewModel
+import com.zeronmodz.githubtools.data.CrashReporter
 import com.zeronmodz.githubtools.data.SeedColor
 import com.zeronmodz.githubtools.data.ShizukuHelper
 import com.zeronmodz.githubtools.data.ThemeMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------
@@ -332,11 +338,28 @@ fun ReposScreen(
     val error by viewModel.reposError.collectAsState()
     val query by viewModel.repoQuery.collectAsState()
     var showCreate by remember { mutableStateOf(false) }
+    var createBusy by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<com.zeronmodz.githubtools.data.GhRepo?>(null) }
     var menuRepo by remember { mutableStateOf<com.zeronmodz.githubtools.data.GhRepo?>(null) }
     var snack by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var crashReport by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.loadRepos(refresh = true) }
+    LaunchedEffect(Unit) {
+        viewModel.loadRepos(refresh = true)
+        crashReport = CrashReporter.readLastCrash(context)
+    }
+
+    // Snack messages clear themselves after a few seconds instead of
+    // sticking on screen until the next action.
+    LaunchedEffect(snack) {
+        if (snack != null) {
+            delay(4000)
+            snack = null
+        }
+    }
 
     val filtered = remember(repos, query) {
         if (query.isBlank()) repos
@@ -411,14 +434,54 @@ fun ReposScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (error != null) ErrorText(error!!)
-            if (snack != null) {
-                Text(snack!!, style = MaterialTheme.typography.bodyMedium,
+            val errorMessage = error
+            if (errorMessage != null) ErrorText(errorMessage)
+            val snackMessage = snack
+            if (snackMessage != null) {
+                Text(snackMessage, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary)
+            }
+
+            val lastCrash = crashReport
+            if (lastCrash != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("The app crashed last time it ran",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text("Copy the crash report and send it — it shows exactly where it crashed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                clipboard.setText(AnnotatedString(lastCrash))
+                                snack = "Crash report copied"
+                            }) { Text("Copy crash report") }
+                            TextButton(onClick = {
+                                CrashReporter.clear(context)
+                                crashReport = null
+                            }) { Text("Dismiss") }
+                        }
+                    }
+                }
             }
 
             if (repos.isEmpty() && loading) {
                 LoadingBox()
+            } else if (repos.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("No repositories yet.", style = MaterialTheme.typography.titleMedium)
+                        Text("Tap + to create your first one.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { repo ->
@@ -440,22 +503,39 @@ fun ReposScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(repo.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false))
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Icon(
-                                            if (repo.private) Icons.Filled.Lock else Icons.Filled.Public,
-                                            contentDescription = if (repo.private) "Private" else "Public",
-                                            modifier = Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            if (repo.private) "Private" else "Public",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        // Visibility badge as a fixed pill: it sizes to
+                                        // its own content and never wraps letter by
+                                        // letter — the long name ellipsizes instead.
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            ) {
+                                                Icon(
+                                                    if (repo.private) Icons.Filled.Lock else Icons.Filled.Public,
+                                                    contentDescription = if (repo.private) "Private" else "Public",
+                                                    modifier = Modifier.size(12.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    if (repo.private) "Private" else "Public",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (repo.description != null) {
-                                        Text(repo.description, style = MaterialTheme.typography.bodySmall,
+                                    val description = repo.description
+                                    if (!description.isNullOrBlank()) {
+                                        Text(description, style = MaterialTheme.typography.bodySmall,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -463,7 +543,8 @@ fun ReposScreen(
                                         listOfNotNull(
                                             repo.language,
                                             if (repo.stars > 0) "★ ${repo.stars}" else null,
-                                            "Updated ${repo.updatedAt.take(10)}"
+                                            repo.updatedAt.take(10).takeIf { it.isNotBlank() }
+                                                ?.let { "Updated $it" }
                                         ).joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -520,11 +601,29 @@ fun ReposScreen(
 
     if (showCreate) {
         CreateRepoDialog(
-            onDismiss = { showCreate = false },
+            busy = createBusy,
+            error = createError,
+            onDismiss = {
+                if (!createBusy) {
+                    showCreate = false
+                    createError = null
+                }
+            },
             onCreate = { name, desc, isPrivate, autoInit ->
-                showCreate = false
+                // Keep the dialog open with a spinner until the result
+                // arrives: on success it closes and the new repo is
+                // already at the top of the list; on failure the error
+                // shows here instead of the app seeming to do nothing.
+                createBusy = true
+                createError = null
                 viewModel.createRepo(name, desc, isPrivate, autoInit) { err ->
-                    snack = err ?: "Repository created"
+                    createBusy = false
+                    if (err == null) {
+                        showCreate = false
+                        snack = "Repository created"
+                    } else {
+                        createError = err
+                    }
                 }
             }
         )
@@ -552,6 +651,8 @@ fun ReposScreen(
 
 @Composable
 private fun CreateRepoDialog(
+    busy: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
     onCreate: (String, String, Boolean, Boolean) -> Unit
 ) {
@@ -583,13 +684,17 @@ private fun CreateRepoDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Add a README")
                 }
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !busy,
                 onClick = { onCreate(name.trim(), description.trim(), isPrivate, autoInit) }
-            ) { Text("Create") }
+            ) { Text(if (busy) "Creating…" else "Create") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -755,11 +860,51 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
+                Text("Background uploads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                val powerManager =
+                    context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val ignoringOptimizations = powerManager
+                    .isIgnoringBatteryOptimizations(context.packageName)
+                Text(
+                    if (ignoringOptimizations) {
+                        "Battery optimisation is off for this app — uploads can keep running in the background without the system pausing them."
+                    } else {
+                        "Uploads run in the background through WorkManager and resume where they stopped. If the system pauses the app to save battery, an upload may wait until the app is opened again — allow unrestricted background work to prevent that."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                        )
+                    } catch (e: Exception) {
+                        try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
+                }) {
+                    Text(
+                        if (ignoringOptimizations) "Battery optimisation already off"
+                        else "Allow unrestricted background work"
+                    )
+                }
+            }
+
+            item {
                 Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("GitHub Tools 1.0 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                    Text("GitHub Tools 1.1 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

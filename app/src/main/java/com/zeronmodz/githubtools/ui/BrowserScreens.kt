@@ -145,7 +145,7 @@ fun BrowserScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Branch:", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.width(8.dp))
-                Box {
+                Box(modifier = Modifier.weight(1f)) {
                     OutlinedTextField(
                         value = branch,
                         onValueChange = {},
@@ -157,7 +157,7 @@ fun BrowserScreen(
                             }
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clickable { branchMenu = true }
                     )
                     DropdownMenu(expanded = branchMenu, onDismissRequest = { branchMenu = false }) {
@@ -432,11 +432,12 @@ fun FileViewerScreen(
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
-        if (uri == null || file == null) return@rememberLauncherForActivityResult
+        val currentFile = file
+        if (uri == null || currentFile == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
             try {
-                val bytes = file.bytes ?: repo?.let {
-                    viewModel.api.downloadRaw(it.ownerLogin, it.name, file.path, branch)
+                val bytes = currentFile.bytes ?: repo?.let {
+                    viewModel.api.downloadRaw(it.ownerLogin, it.name, currentFile.path, branch)
                 } ?: ByteArray(0)
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(bytes)
@@ -479,7 +480,7 @@ fun FileViewerScreen(
                     }
                     if (file?.bytes != null && file?.isBinary == false) {
                         IconButton(onClick = {
-                            viewModel.startEditing(file.path, isNew = false)
+                            file?.let { viewModel.startEditing(it.path, isNew = false) }
                             onEdit()
                         }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit")

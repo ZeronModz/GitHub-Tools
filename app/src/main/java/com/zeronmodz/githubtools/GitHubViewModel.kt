@@ -254,7 +254,7 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         val prefix = if (dir.isEmpty()) "" else "$dir/"
         return _tree.value.filter { entry ->
             entry.path.startsWith(prefix) &&
-                entry.path.removePrefix(prefix).doesNotContain("/")
+                !entry.path.removePrefix(prefix).contains("/")
         }.sortedWith(compareBy({ !it.isFolder }, { it.name.lowercase() }))
     }
 

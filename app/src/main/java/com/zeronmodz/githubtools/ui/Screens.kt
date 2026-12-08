@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -337,6 +338,7 @@ fun ReposScreen(
     viewModel: GitHubViewModel,
     onOpenRepo: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val authState by viewModel.authState.collectAsState()
@@ -382,6 +384,9 @@ fun ReposScreen(
             TopAppBar(
                 title = { Text("Repositories") },
                 actions = {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search GitHub")
+                    }
                     IconButton(onClick = { viewModel.loadRepos(refresh = true) }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
                     }
@@ -777,6 +782,55 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
+                // Live preview of the current theme (v1.5): the exact
+                // colours the app is using right now.
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Current theme", style = MaterialTheme.typography.labelMedium)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val scheme = MaterialTheme.colorScheme
+                            listOf(
+                                "Primary" to scheme.primary,
+                                "Secondary" to scheme.secondary,
+                                "Tertiary" to scheme.tertiary,
+                                "Surface" to scheme.surfaceContainerHigh,
+                                "Background" to scheme.surface
+                            ).forEach { (label, color) ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(color)
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant,
+                                                CircleShape
+                                            )
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Column {
                     ThemeMode.entries.forEach { mode ->
                         Row(
@@ -1004,7 +1058,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("GitHub Tools 1.4 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                    Text("GitHub Tools 1.5 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

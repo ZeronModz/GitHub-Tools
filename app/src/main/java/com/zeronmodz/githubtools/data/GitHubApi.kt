@@ -93,7 +93,13 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             authed("https://api.github.com$path").post(body).build()
         )
 
-    /** RequestBody that reports bytes written (upload progress). */
+    /** RequestBody that reports bytes written (upload progress).
+        NOTE (v1.5 fix): the delegate MUST be flushed through the
+        wrapping BufferedSink. Without buffered.flush() the bytes
+        sit in the wrapper's 8 KB buffer and never reach the network
+        — small request bodies arrived EMPTY and every blob upload
+        failed in v1.4. Progress reporting is also guarded so it can
+        never break the upload itself. */
     private class CountingRequestBody(
         private val delegate: RequestBody,
         private val onBytes: (bytesWritten: Long, contentLength: Long) -> Unit
@@ -106,10 +112,15 @@ class GitHubApi(private val tokenProvider: () -> String?) {
                 override fun write(source: Buffer, byteCount: Long) {
                     super.write(source, byteCount)
                     written += byteCount
-                    onBytes(written, contentLength())
+                    try {
+                        onBytes(written, contentLength())
+                    } catch (_: Throwable) {
+                    }
                 }
             }
-            delegate.writeTo(counting.buffer())
+            val buffered = counting.buffer()
+            delegate.writeTo(buffered)
+            buffered.flush()
         }
     }
 
@@ -388,6 +399,38 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     fun listBranches(owner: String, repo: String): List<String> {
         val arr = getArray("/repos/$owner/$repo/branches?per_page=100")
         return (0 until arr.length()).map { i -> arr.getJSONObject(i).optString("name") }
+    }
+
+    /** Create a branch from an existing commit sha. */
+    @Throws(IOException::class, ApiException::class)
+    fun createBranch(owner: String, repo: String, newBranch: String, fromSha: String) {
+        val body = JSONObject()
+            .put("ref", "refs/heads/$newBranch")
+            .put("sha", fromSha)
+        post("/repos/$owner/$repo/git/refs", body)
+    }
+
+    /** Delete a branch (the default branch cannot be deleted — GitHub rejects it). */
+    @Throws(IOException::class, ApiException::class)
+    fun deleteBranch(owner: String, repo: String, branch: String) {
+        val encoded = java.net.URLEncoder.encode(branch, "UTF-8")
+        // DELETE with no body: callJson with a DELETE request.
+        client.newCall(
+            authed("https://api.github.com/repos/$owner/$repo/git/refs/heads/$encoded")
+                .delete().build()
+        ).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, body)
+        }
+    }
+
+    /** Search all public repositories by name/description/readme. */
+    @Throws(IOException::class, ApiException::class)
+    fun searchRepositories(query: String): List<GhRepo> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val o = get("/search/repositories?q=$encoded&per_page=30")
+        val arr = o.optJSONArray("items") ?: JSONArray()
+        return (0 until arr.length()).map { i -> parseRepo(arr.getJSONObject(i)) }
     }
 
     /** Full recursive tree of a branch (truncated at 100k entries by GitHub). */

@@ -13,6 +13,7 @@ import com.zeronmodz.githubtools.ui.EditorScreen
 import com.zeronmodz.githubtools.ui.FileViewerScreen
 import com.zeronmodz.githubtools.ui.RepoHubScreen
 import com.zeronmodz.githubtools.ui.ReposScreen
+import com.zeronmodz.githubtools.ui.SearchScreen
 import com.zeronmodz.githubtools.ui.SettingsScreen
 import com.zeronmodz.githubtools.ui.UploadScreen
 
@@ -30,6 +31,7 @@ object Routes {
     const val UPLOAD = "upload"
     const val SETTINGS = "settings"
     const val HUB = "hub"
+    const val SEARCH = "search"
 }
 
 @Composable
@@ -74,11 +76,19 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
                 viewModel = viewModel,
                 onOpenRepo = { navController.navigate(Routes.BROWSER) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onSignOut = {
                     navController.navigate(Routes.AUTH) {
                         popUpTo(Routes.REPOS) { inclusive = true }
                     }
                 }
+            )
+        }
+        composable(Routes.SEARCH) {
+            SearchScreen(
+                viewModel = viewModel,
+                onOpenRepo = { navController.navigate(Routes.BROWSER) },
+                onBack = { navController.popBackStack() }
             )
         }
         composable(Routes.BROWSER) {

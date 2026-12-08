@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FormatAlignLeft
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAdd
@@ -647,6 +648,10 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
     // editor's live text when the tab is opened.
     val ext = path.substringAfterLast('.', "").lowercase()
     val isPreviewable = ext == "md" || ext == "markdown" || ext == "html" || ext == "htm"
+    // XML / JSON can be auto-formatted (v1.5): pretty-print the
+    // editor's current text in place.
+    val isFormattable = ext == "xml" || ext == "json" || ext == "jsonc"
+    var formatError by remember { mutableStateOf<String?>(null) }
     var showPreview by remember(path) { mutableStateOf(false) }
     var previewText by remember(path) { mutableStateOf("") }
     LaunchedEffect(showPreview) {
@@ -685,6 +690,24 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
                     }
                 },
                 actions = {
+                    if (isFormattable) {
+                        IconButton(onClick = {
+                            val current = editorRef?.text.toString().ifEmpty { text }
+                            val formatted = if (ext == "xml") {
+                                CodeFormat.formatXml(current)
+                            } else {
+                                CodeFormat.formatJson(current)
+                            }
+                            if (formatted != null && formatted != current) {
+                                editorRef?.setText(formatted)
+                                formatError = null
+                            } else if (formatted == null) {
+                                formatError = "Could not format this file — check the syntax."
+                            }
+                        }) {
+                            Icon(Icons.Filled.FormatAlignLeft, contentDescription = "Format code")
+                        }
+                    }
                     IconButton(onClick = { editorRef?.undo() }) {
                         Icon(Icons.Filled.Undo, contentDescription = "Undo")
                     }
@@ -708,9 +731,15 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
                 .padding(padding)
         ) {
             val saveErrorMessage = saveError
+            val formatErrorMessage = formatError
             if (saveErrorMessage != null) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     ErrorText(saveErrorMessage)
+                }
+            }
+            if (formatErrorMessage != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    ErrorText(formatErrorMessage)
                 }
             }
             if (isPreviewable) {

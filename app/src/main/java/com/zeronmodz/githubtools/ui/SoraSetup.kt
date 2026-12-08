@@ -130,6 +130,17 @@ object SoraSetup {
         Triple("zig", "textmate/zig/syntaxes/zig.tmLanguage.json", "source.zig")
     )
 
+    /** Guard for theme-registry access: init() and reloadTheme()
+        both load themes into the same ThemeRegistry, and they run on
+        different background threads (MainActivity starts both). A
+        concurrent loadTheme could leave the registry half-loaded, so
+        all theme loads go through this lock. */
+    private val themeLock = Any()
+
+    /** Seed reloadTheme() was asked for before init() finished — it
+        is applied at the end of init() instead of racing it. */
+    private var pendingSeed: Long? = null
+
     fun init(context: Context) {
         if (textMateReady) return
         // One bad grammar or theme must never kill ALL highlighting
@@ -145,14 +156,21 @@ object SoraSetup {
             _readyFlow.value = false
             return
         }
-        loadThemeSafe("material-light", isDark = false)
-        loadThemeSafe("material-dark", isDark = true)
+        synchronized(themeLock) {
+            loadThemeSafe("material-light", isDark = false)
+            loadThemeSafe("material-dark", isDark = true)
+        }
         var loaded = 0
         for ((name, path, scope) in GRAMMARS) {
             if (loadGrammarSafe(name, path, scope)) loaded++
         }
         textMateReady = loaded > 0
         _readyFlow.value = textMateReady
+        // A theme reload asked for during init: apply it now that
+        // the static themes are in place (it replaces them with the
+        // seed-generated ones).
+        val seed = synchronized(themeLock) { pendingSeed.also { pendingSeed = null } }
+        if (seed != null) reloadTheme(seed)
     }
 
     private fun loadThemeSafe(name: String, isDark: Boolean) {
@@ -213,19 +231,29 @@ object SoraSetup {
      */
     fun reloadTheme(seedArgb: Long) {
         if (lastReloadSeed == seedArgb) return
+        // Never race init(): if the static themes are not in yet,
+        // remember the seed and let init() apply it when it finishes
+        // — otherwise a half-loaded registry can leave the editor
+        // with no token colours at all (v1.4 XML showed plain text).
+        if (!textMateReady) {
+            synchronized(themeLock) { pendingSeed = seedArgb }
+            return
+        }
         try {
             val registry = ThemeRegistry.getInstance()
-            for ((name, isDark) in listOf("material-light" to false, "material-dark" to true)) {
-                val json = buildThemeJson(isDark, seedArgb)
-                val stream = java.io.ByteArrayInputStream(
-                    json.toByteArray(StandardCharsets.UTF_8)
-                )
-                registry.loadTheme(
-                    ThemeModel(
-                        IThemeSource.fromInputStream(stream, "textmate/$name.json", StandardCharsets.UTF_8),
-                        name
-                    ).apply { this.isDark = isDark }
-                )
+            synchronized(themeLock) {
+                for ((name, isDark) in listOf("material-light" to false, "material-dark" to true)) {
+                    val json = buildThemeJson(isDark, seedArgb)
+                    val stream = java.io.ByteArrayInputStream(
+                        json.toByteArray(StandardCharsets.UTF_8)
+                    )
+                    registry.loadTheme(
+                        ThemeModel(
+                            IThemeSource.fromInputStream(stream, "textmate/$name.json", StandardCharsets.UTF_8),
+                            name
+                        ).apply { this.isDark = isDark }
+                    )
+                }
             }
             lastReloadSeed = seedArgb
         } catch (_: Throwable) {

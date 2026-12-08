@@ -217,6 +217,22 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     private val _releases = MutableStateFlow<List<GhRelease>>(emptyList())
     val releases: StateFlow<List<GhRelease>> = _releases.asStateFlow()
 
+    // Branches (v1.5): list / create / delete, as a hub tab.
+    // (Named hubBranches: _branches already holds the browser's
+    // branch list.)
+    private val _hubBranches = MutableStateFlow<List<String>>(emptyList())
+    val hubBranches: StateFlow<List<String>> = _hubBranches.asStateFlow()
+
+    // Global repository search (v1.5).
+    private val _searching = MutableStateFlow(false)
+    val searching: StateFlow<Boolean> = _searching.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<GhRepo>>(emptyList())
+    val searchResults: StateFlow<List<GhRepo>> = _searchResults.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
     private val _issueFilter = MutableStateFlow("open")
     val issueFilter: StateFlow<String> = _issueFilter.asStateFlow()
 
@@ -251,11 +267,61 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                     1 -> _issues.value = api.listIssues(repo.ownerLogin, repo.name, _issueFilter.value)
                     2 -> _pulls.value = api.listPulls(repo.ownerLogin, repo.name, _pullFilter.value)
                     3 -> _releases.value = api.listReleases(repo.ownerLogin, repo.name)
+                    4 -> _hubBranches.value = api.listBranches(repo.ownerLogin, repo.name)
                 }
             } catch (e: Exception) {
                 _hubError.value = e.message ?: "Could not load"
             } finally {
                 _hubLoading.value = false
+            }
+        }
+    }
+
+    /** Create a branch from the current branch's head, then refresh. */
+    fun createBranch(name: String, onDone: (String?) -> Unit) {
+        val repo = _currentRepo.value ?: run { onDone("No repository selected"); return }
+        val branch = _currentBranch.value
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val headSha = api.getBranchHeadSha(repo.ownerLogin, repo.name, branch)
+                api.createBranch(repo.ownerLogin, repo.name, name, headSha)
+                loadHub()
+                withContext(Dispatchers.Main) { onDone(null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(e.message ?: "Could not create branch") }
+            }
+        }
+    }
+
+    /** Delete a branch, then refresh. The default branch cannot be deleted. */
+    fun deleteBranch(name: String) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.deleteBranch(repo.ownerLogin, repo.name, name)
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not delete branch"
+            }
+        }
+    }
+
+    /** Search all public repositories by name / description / readme. */
+    fun searchRepos(query: String) {
+        if (query.isBlank()) {
+            _searchResults.value = emptyList()
+            _searchError.value = null
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _searching.value = true
+            _searchError.value = null
+            try {
+                _searchResults.value = api.searchRepositories(query.trim())
+            } catch (e: Exception) {
+                _searchError.value = e.message ?: "Search failed"
+            } finally {
+                _searching.value = false
             }
         }
     }

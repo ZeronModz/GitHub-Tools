@@ -65,9 +65,13 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val pulls by viewModel.pulls.collectAsState()
     val commits by viewModel.commits.collectAsState()
     val releases by viewModel.releases.collectAsState()
+    val hubBranches by viewModel.hubBranches.collectAsState()
+    val currentBranch by viewModel.currentBranch.collectAsState()
     var selectedIssue by remember { mutableStateOf<GhIssue?>(null) }
     var selectedPull by remember { mutableStateOf<GhPull?>(null) }
     var showNewIssue by remember { mutableStateOf(false) }
+    var showNewBranch by remember { mutableStateOf(false) }
+    var branchToDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { viewModel.loadHub() }
 
@@ -93,6 +97,7 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Tab(selected = tab == 1, onClick = { viewModel.setHubTab(1) }, text = { Text("Issues") })
                 Tab(selected = tab == 2, onClick = { viewModel.setHubTab(2) }, text = { Text("Pulls") })
                 Tab(selected = tab == 3, onClick = { viewModel.setHubTab(3) }, text = { Text("Releases") })
+                Tab(selected = tab == 4, onClick = { viewModel.setHubTab(4) }, text = { Text("Branches") })
             }
             if (loading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -121,6 +126,13 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     3 -> ReleasesTab(releases, onOpen = { url ->
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     })
+                    4 -> BranchesTab(
+                        branches = hubBranches,
+                        currentBranch = currentBranch,
+                        defaultBranch = repo?.defaultBranch ?: "",
+                        onNew = { showNewBranch = true },
+                        onDelete = { branchToDelete = it }
+                    )
                 }
             }
         }
@@ -227,6 +239,62 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 ) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { showNewIssue = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showNewBranch) {
+        var name by remember { mutableStateOf("") }
+        var createError by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showNewBranch = false },
+            title = { Text("New branch") },
+            text = {
+                Column {
+                    Text("Created from ${currentBranch.ifEmpty { repo?.defaultBranch ?: "main" }}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it },
+                        label = { Text("Branch name") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    if (createError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(createError!!, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (name.isBlank()) { createError = "Name is required"; return@TextButton }
+                        busy = true
+                        viewModel.createBranch(name.trim()) { err ->
+                            busy = false
+                            if (err == null) showNewBranch = false else createError = err
+                        }
+                    },
+                    enabled = !busy
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewBranch = false }) { Text("Cancel") } }
+        )
+    }
+
+    val deleteBranch = branchToDelete
+    if (deleteBranch != null) {
+        AlertDialog(
+            onDismissRequest = { branchToDelete = null },
+            title = { Text("Delete branch?") },
+            text = { Text("Delete \"$deleteBranch\"? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteBranch(deleteBranch)
+                    branchToDelete = null
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { branchToDelete = null }) { Text("Cancel") } }
         )
     }
 }
@@ -387,6 +455,68 @@ private fun ReleasesTab(
                     )
                 }
                 Icon(Icons.Filled.OpenInNew, contentDescription = "Open")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BranchesTab(
+    branches: List<String>,
+    currentBranch: String,
+    defaultBranch: String,
+    onNew: () -> Unit,
+    onDelete: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "New branches start from $currentBranch",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = onNew) { Text("New branch") }
+        }
+        if (branches.isEmpty()) {
+            EmptyState("No branches.")
+            return
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(branches, key = { it }) { branch ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(branch, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium)
+                        val tags = listOfNotNull(
+                            if (branch == defaultBranch) "default" else null,
+                            if (branch == currentBranch) "current" else null
+                        )
+                        if (tags.isNotEmpty()) {
+                            Text(
+                                tags.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (branch != defaultBranch) {
+                        TextButton(onClick = { onDelete(branch) }) {
+                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
             }
         }
     }

@@ -45,10 +45,16 @@ fun SoraCodeEditor(
     onEditorReady: (CodeEditor) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
-    val scheme = remember(colors, isDark) { buildSoraScheme(colors, isDark) }
+    // `ready` is a remember key on purpose (v1.5 fix): if the editor
+    // opens before TextMate init finishes, buildSoraScheme makes a
+    // PLAIN scheme, and a TextMate language on a plain scheme shows
+    // no token colours at all (v1.4 XML was plain text). Rebuilding
+    // the scheme when init lands swaps in the TextMate scheme, and
+    // the update block below re-applies the language with it.
+    val ready by SoraSetup.readyFlow.collectAsState()
+    val scheme = remember(colors, isDark, ready) { buildSoraScheme(colors, isDark) }
     // If the editor opened before TextMate init finished, it got the
     // fallback language — re-apply the real one when init lands.
-    val ready by SoraSetup.readyFlow.collectAsState()
     var textMateApplied by remember(filePath) { mutableStateOf(SoraSetup.textMateReady) }
 
     AndroidView(
@@ -109,10 +115,13 @@ fun SoraCodePreviewer(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
-    val scheme = remember(colors, isDark) { buildSoraScheme(colors, isDark) }
+    // `ready` is a remember key on purpose (v1.5 fix) — see
+    // SoraCodeEditor above: the scheme must rebuild into a
+    // TextMate scheme when init lands, or the previewer stays plain.
+    val ready by SoraSetup.readyFlow.collectAsState()
+    val scheme = remember(colors, isDark, ready) { buildSoraScheme(colors, isDark) }
     // Same as the editor: re-apply the real language if the
     // previewer opened before TextMate init finished.
-    val ready by SoraSetup.readyFlow.collectAsState()
     var textMateApplied by remember(filePath) { mutableStateOf(SoraSetup.textMateReady) }
 
     AndroidView(

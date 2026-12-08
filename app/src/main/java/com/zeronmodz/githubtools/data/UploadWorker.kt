@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.util.Base64
+import android.content.pm.ServiceInfo
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -120,7 +121,18 @@ class UploadWorker(
                 .setContentTitle("Uploading to GitHub")
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .build()
-        return ForegroundInfo(notificationId(jobId), notification)
+        // MUST pass the foreground service type (dataSync): the
+        // 2-arg ForegroundInfo defaults to type NONE, and Android 14+
+        // (targetSdk 34+) prohibits starting an FGS with type none —
+        // that was the v1.2 upload crash
+        // (InvalidForegroundServiceTypeException, both single-file and
+        // folder uploads). The type is also declared on
+        // SystemForegroundService in AndroidManifest.xml.
+        return ForegroundInfo(
+            notificationId(jobId),
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
     }
 
     override suspend fun doWork(): Result {

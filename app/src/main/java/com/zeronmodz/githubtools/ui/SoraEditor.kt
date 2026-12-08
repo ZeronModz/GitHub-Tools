@@ -6,7 +6,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zeronmodz.githubtools.data.ThemeMode
@@ -42,6 +46,10 @@ fun SoraCodeEditor(
 ) {
     val colors = MaterialTheme.colorScheme
     val scheme = remember(colors, isDark) { buildSoraScheme(colors, isDark) }
+    // If the editor opened before TextMate init finished, it got the
+    // fallback language — re-apply the real one when init lands.
+    val ready by SoraSetup.readyFlow.collectAsState()
+    var textMateApplied by remember(filePath) { mutableStateOf(SoraSetup.textMateReady) }
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
@@ -68,6 +76,10 @@ fun SoraCodeEditor(
         },
         update = { editor ->
             editor.setColorScheme(scheme)
+            if (ready && !textMateApplied) {
+                editor.setEditorLanguage(languageForPath(filePath))
+                textMateApplied = true
+            }
             val loadedText = editor.text.toString()
             if (editor.tag != filePath) {
                 // A different file was opened.
@@ -98,6 +110,10 @@ fun SoraCodePreviewer(
 ) {
     val colors = MaterialTheme.colorScheme
     val scheme = remember(colors, isDark) { buildSoraScheme(colors, isDark) }
+    // Same as the editor: re-apply the real language if the
+    // previewer opened before TextMate init finished.
+    val ready by SoraSetup.readyFlow.collectAsState()
+    var textMateApplied by remember(filePath) { mutableStateOf(SoraSetup.textMateReady) }
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
@@ -123,6 +139,10 @@ fun SoraCodePreviewer(
         },
         update = { editor ->
             editor.setColorScheme(scheme)
+            if (ready && !textMateApplied) {
+                editor.setEditorLanguage(languageForPath(filePath))
+                textMateApplied = true
+            }
             if (editor.tag != filePath) {
                 editor.setEditorLanguage(languageForPath(filePath))
                 editor.setText(text)

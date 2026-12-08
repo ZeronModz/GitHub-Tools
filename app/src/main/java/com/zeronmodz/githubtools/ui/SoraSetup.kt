@@ -2,6 +2,8 @@ package com.zeronmodz.githubtools.ui
 
 import android.content.Context
 import io.github.rosemoe.sora.lang.Language
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import io.github.rosemoe.sora.langs.java.JavaLanguage
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
@@ -37,77 +39,113 @@ object SoraSetup {
     var textMateReady = false
         private set
 
+    /** Emits true once TextMate init finished with at least one
+        grammar loaded. Editors collect this and re-apply their
+        language if they opened before init finished (v1.2 opened
+        files in the first seconds with only the fallback). */
+    private val _readyFlow = MutableStateFlow(false)
+    val readyFlow: StateFlow<Boolean> = _readyFlow.asStateFlow()
+
+    /** (language name, asset path, verified root scope). Grammars
+        are vendored from VS Code core (microsoft/vscode, MIT) and
+        fwcd/vscode-kotlin (MIT) — see assets/textmate/README.md. */
+    val GRAMMARS = listOf(
+        Triple("kotlin", "textmate/kotlin/syntaxes/kotlin.tmLanguage.json", "source.kotlin"),
+        Triple("java", "textmate/java/syntaxes/java.tmLanguage.json", "source.java"),
+        Triple("javascript", "textmate/javascript/syntaxes/JavaScript.tmLanguage.json", "source.js"),
+        Triple("typescript", "textmate/typescript/syntaxes/TypeScript.tmLanguage.json", "source.ts"),
+        Triple("html", "textmate/html/syntaxes/html.tmLanguage.json", "text.html.basic"),
+        Triple("css", "textmate/css/syntaxes/css.tmLanguage.json", "source.css"),
+        Triple("xml", "textmate/xml/syntaxes/xml.tmLanguage.json", "text.xml"),
+        Triple("json", "textmate/json/syntaxes/JSON.tmLanguage.json", "source.json"),
+        Triple("python", "textmate/python/syntaxes/MagicPython.tmLanguage.json", "source.python"),
+        Triple("markdown", "textmate/markdown/syntaxes/markdown.tmLanguage.json", "text.html.markdown"),
+        Triple("shell", "textmate/shell/syntaxes/shell-unix-bash.tmLanguage.json", "source.shell"),
+        Triple("c", "textmate/c/syntaxes/c.tmLanguage.json", "source.c"),
+        Triple("cpp", "textmate/cpp/syntaxes/cpp.tmLanguage.json", "source.cpp"),
+        Triple("yaml", "textmate/yaml/syntaxes/yaml.tmLanguage.json", "source.yaml"),
+        // A-to-Z (v1.3): VS Code core grammars, scope names read
+        // from the files themselves (2026-12-08).
+        Triple("bat", "textmate/bat/syntaxes/batchfile.tmLanguage.json", "source.batchfile"),
+        Triple("clojure", "textmate/clojure/syntaxes/clojure.tmLanguage.json", "source.clojure"),
+        Triple("coffeescript", "textmate/coffeescript/syntaxes/coffeescript.tmLanguage.json", "source.coffee"),
+        Triple("csharp", "textmate/csharp/syntaxes/csharp.tmLanguage.json", "source.cs"),
+        Triple("diff", "textmate/diff/syntaxes/diff.tmLanguage.json", "source.diff"),
+        Triple("dockerfile", "textmate/dockerfile/syntaxes/docker.tmLanguage.json", "source.dockerfile"),
+        Triple("fsharp", "textmate/fsharp/syntaxes/fsharp.tmLanguage.json", "source.fsharp"),
+        Triple("go", "textmate/go/syntaxes/go.tmLanguage.json", "source.go"),
+        Triple("groovy", "textmate/groovy/syntaxes/groovy.tmLanguage.json", "source.groovy"),
+        Triple("handlebars", "textmate/handlebars/syntaxes/Handlebars.tmLanguage.json", "text.html.handlebars"),
+        Triple("ini", "textmate/ini/syntaxes/ini.tmLanguage.json", "source.ini"),
+        Triple("jsx", "textmate/jsx/syntaxes/JavaScriptReact.tmLanguage.json", "source.js.jsx"),
+        Triple("jsonc", "textmate/jsonc/syntaxes/JSONC.tmLanguage.json", "source.json.comments"),
+        Triple("julia", "textmate/julia/syntaxes/julia.tmLanguage.json", "source.julia"),
+        Triple("latex", "textmate/latex/syntaxes/LaTeX.tmLanguage.json", "text.tex.latex"),
+        Triple("less", "textmate/less/syntaxes/less.tmLanguage.json", "source.css.less"),
+        Triple("log", "textmate/log/syntaxes/log.tmLanguage.json", "text.log"),
+        Triple("lua", "textmate/lua/syntaxes/lua.tmLanguage.json", "source.lua"),
+        Triple("makefile", "textmate/makefile/syntaxes/make.tmLanguage.json", "source.makefile"),
+        Triple("objective-c", "textmate/objective-c/syntaxes/objective-c.tmLanguage.json", "source.objc"),
+        Triple("perl", "textmate/perl/syntaxes/perl.tmLanguage.json", "source.perl"),
+        Triple("php", "textmate/php/syntaxes/php.tmLanguage.json", "source.php"),
+        Triple("powershell", "textmate/powershell/syntaxes/powershell.tmLanguage.json", "source.powershell"),
+        Triple("pug", "textmate/pug/syntaxes/pug.tmLanguage.json", "text.pug"),
+        Triple("r", "textmate/r/syntaxes/r.tmLanguage.json", "source.r"),
+        Triple("ruby", "textmate/ruby/syntaxes/ruby.tmLanguage.json", "source.ruby"),
+        Triple("rust", "textmate/rust/syntaxes/rust.tmLanguage.json", "source.rust"),
+        Triple("scss", "textmate/scss/syntaxes/scss.tmLanguage.json", "source.css.scss"),
+        Triple("shaderlab", "textmate/shaderlab/syntaxes/shaderlab.tmLanguage.json", "source.shaderlab"),
+        Triple("sql", "textmate/sql/syntaxes/sql.tmLanguage.json", "source.sql"),
+        Triple("swift", "textmate/swift/syntaxes/swift.tmLanguage.json", "source.swift"),
+        Triple("tsx", "textmate/tsx/syntaxes/TypeScriptReact.tmLanguage.json", "source.tsx"),
+        Triple("vb", "textmate/vb/syntaxes/asp-vb-net.tmLanguage.json", "source.asp.vb.net")
+    )
+
     fun init(context: Context) {
         if (textMateReady) return
+        // One bad grammar or theme must never kill ALL highlighting
+        // (v1.1/v1.2 loaded everything in one call, so a single
+        // failure left textMateReady=false and only Java — the
+        // built-in JavaLanguage fallback — showed colors). Load
+        // every item on its own, and keep whatever loaded.
         try {
             FileProviderRegistry.getInstance().addFileProvider(
                 AssetsFileResolver(context.assets)
             )
-            loadTheme("material-light", isDark = false)
-            loadTheme("material-dark", isDark = true)
+        } catch (t: Throwable) {
+            _readyFlow.value = false
+            return
+        }
+        loadThemeSafe("material-light", isDark = false)
+        loadThemeSafe("material-dark", isDark = true)
+        var loaded = 0
+        for ((name, path, scope) in GRAMMARS) {
+            if (loadGrammarSafe(name, path, scope)) loaded++
+        }
+        textMateReady = loaded > 0
+        _readyFlow.value = textMateReady
+    }
+
+    private fun loadThemeSafe(name: String, isDark: Boolean) {
+        try {
+            loadTheme(name, isDark)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Loads one grammar. Returns false (and only disables that
+        language) if this grammar fails to parse. */
+    private fun loadGrammarSafe(name: String, grammarPath: String, scope: String): Boolean {
+        return try {
             GrammarRegistry.getInstance().loadGrammars(languages {
-                language("kotlin") {
-                    grammar = "textmate/kotlin/syntaxes/kotlin.tmLanguage.json"
-                    scopeName = "source.kotlin"
-                }
-                language("java") {
-                    grammar = "textmate/java/syntaxes/java.tmLanguage.json"
-                    scopeName = "source.java"
-                }
-                language("javascript") {
-                    grammar = "textmate/javascript/syntaxes/JavaScript.tmLanguage.json"
-                    scopeName = "source.js"
-                }
-                language("typescript") {
-                    grammar = "textmate/typescript/syntaxes/TypeScript.tmLanguage.json"
-                    scopeName = "source.ts"
-                }
-                language("html") {
-                    grammar = "textmate/html/syntaxes/html.tmLanguage.json"
-                    scopeName = "text.html.basic"
-                }
-                language("css") {
-                    grammar = "textmate/css/syntaxes/css.tmLanguage.json"
-                    scopeName = "source.css"
-                }
-                language("xml") {
-                    grammar = "textmate/xml/syntaxes/xml.tmLanguage.json"
-                    scopeName = "text.xml"
-                }
-                language("json") {
-                    grammar = "textmate/json/syntaxes/JSON.tmLanguage.json"
-                    scopeName = "source.json"
-                }
-                language("python") {
-                    grammar = "textmate/python/syntaxes/MagicPython.tmLanguage.json"
-                    scopeName = "source.python"
-                }
-                language("markdown") {
-                    grammar = "textmate/markdown/syntaxes/markdown.tmLanguage.json"
-                    scopeName = "text.html.markdown"
-                }
-                language("shell") {
-                    grammar = "textmate/shell/syntaxes/shell-unix-bash.tmLanguage.json"
-                    scopeName = "source.shell"
-                }
-                language("c") {
-                    grammar = "textmate/c/syntaxes/c.tmLanguage.json"
-                    scopeName = "source.c"
-                }
-                language("cpp") {
-                    grammar = "textmate/cpp/syntaxes/cpp.tmLanguage.json"
-                    scopeName = "source.cpp"
-                }
-                language("yaml") {
-                    grammar = "textmate/yaml/syntaxes/yaml.tmLanguage.json"
-                    scopeName = "source.yaml"
+                language(name) {
+                    grammar = grammarPath
+                    scopeName = scope
                 }
             })
-            textMateReady = true
-        } catch (t: Throwable) {
-            // Never let sora init kill the launch (v1.1 did): fall back
-            // to JavaLanguage / plain text.
-            textMateReady = false
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -137,23 +175,63 @@ object SoraSetup {
  * of the vendored grammar files.
  */
 fun languageForPath(path: String): Language? {
+    val fileName = path.substringAfterLast('/').lowercase()
     val ext = path.substringAfterLast('.', "").lowercase()
     if (SoraSetup.textMateReady) {
-        val scope = when (ext) {
+        // Files with no extension but a known name.
+        val scopeByName = when (fileName) {
+            "dockerfile" -> "source.dockerfile"
+            "makefile", "gnumakefile" -> "source.makefile"
+            "gemfile", "rakefile" -> "source.ruby"
+            else -> null
+        }
+        val scope = scopeByName ?: when (ext) {
             "kt", "kts" -> "source.kotlin"
             "java" -> "source.java"
             "js", "mjs", "cjs" -> "source.js"
-            "ts", "tsx" -> "source.ts"
+            "jsx" -> "source.js.jsx"
+            "ts" -> "source.ts"
+            "tsx" -> "source.tsx"
             "html", "htm" -> "text.html.basic"
             "css" -> "source.css"
+            "scss" -> "source.css.scss"
+            "less" -> "source.css.less"
             "xml" -> "text.xml"
             "json", "json5" -> "source.json"
+            "jsonc" -> "source.json.comments"
             "py" -> "source.python"
             "md", "markdown" -> "text.html.markdown"
             "sh", "bash", "zsh" -> "source.shell"
             "c", "h" -> "source.c"
             "cpp", "cc", "cxx", "hpp" -> "source.cpp"
             "yml", "yaml" -> "source.yaml"
+            "bat", "cmd" -> "source.batchfile"
+            "clj", "cljs", "edn" -> "source.clojure"
+            "coffee" -> "source.coffee"
+            "cs" -> "source.cs"
+            "diff", "patch" -> "source.diff"
+            "fs", "fsx", "fsi" -> "source.fsharp"
+            "go" -> "source.go"
+            "groovy", "gradle" -> "source.groovy"
+            "hbs", "handlebars" -> "text.html.handlebars"
+            "ini", "cfg", "conf" -> "source.ini"
+            "jl" -> "source.julia"
+            "tex", "latex", "sty" -> "text.tex.latex"
+            "log" -> "text.log"
+            "lua" -> "source.lua"
+            "mk", "make" -> "source.makefile"
+            "m", "mm" -> "source.objc"
+            "pl", "pm" -> "source.perl"
+            "php" -> "source.php"
+            "ps1", "psm1" -> "source.powershell"
+            "pug", "jade" -> "text.pug"
+            "r" -> "source.r"
+            "rb", "rake" -> "source.ruby"
+            "rs" -> "source.rust"
+            "shader", "cginc" -> "source.shaderlab"
+            "sql" -> "source.sql"
+            "swift" -> "source.swift"
+            "vb", "bas" -> "source.asp.vb.net"
             else -> null
         }
         if (scope != null) return TextMateLanguage.create(scope, true)

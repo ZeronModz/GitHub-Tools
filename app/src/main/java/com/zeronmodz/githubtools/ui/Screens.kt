@@ -58,6 +58,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -782,14 +784,21 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                // Live preview of the current theme (v1.5): the exact
-                // colours the app is using right now.
+                // Live preview of the current theme (v1.5, labels
+                // fixed v1.6): four swatches only — five made the
+                // "Secondary" and "Background" labels clip. Four
+                // columns are wide enough for every label to fit.
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Current theme", style = MaterialTheme.typography.labelMedium)
+                        val themeName = when {
+                            dynamicColor -> "Dynamic (wallpaper)"
+                            seedColor == SeedColor.CUSTOM -> "Custom"
+                            else -> seedColor.displayName
+                        }
+                        Text("Current theme — $themeName", style = MaterialTheme.typography.labelMedium)
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -800,8 +809,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                                 "Primary" to scheme.primary,
                                 "Secondary" to scheme.secondary,
                                 "Tertiary" to scheme.tertiary,
-                                "Surface" to scheme.surfaceContainerHigh,
-                                "Background" to scheme.surface
+                                "Surface" to scheme.surfaceContainerHigh
                             ).forEach { (label, color) ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -823,7 +831,8 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                                         label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -951,6 +960,10 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
+                HorizontalDivider()
+            }
+
+            item {
                 Text("GitHub sign-in", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
                     "Signed in as ${(authState as? AuthState.SignedIn)?.user?.login ?: "not signed in"}. " +
@@ -976,6 +989,10 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Text("Create one at GitHub → Settings → Developer settings → OAuth Apps. Only the client ID is needed — device flow uses no secret.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            item {
+                HorizontalDivider()
             }
 
             item {
@@ -1035,17 +1052,32 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
+                HorizontalDivider()
+            }
+
+            item {
                 Text("Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { viewModel.clearUploadHistory() }) {
+                Spacer(modifier = Modifier.height(8.dp))
+                // Full-width stacked buttons (v1.6 fix): the old
+                // side-by-side row made "Reset theme to default"
+                // wrap to two lines and sit taller than its neighbour.
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.clearUploadHistory() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text("Clear upload history")
                     }
-                    OutlinedButton(onClick = {
-                        scope.launch { viewModel.settingsStore.clearCustomTheme() }
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch { viewModel.settingsStore.clearCustomTheme() }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text("Reset theme to default")
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     "Clearing upload history removes the finished/failed job list. It does not delete anything from GitHub.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1054,12 +1086,27 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
+                HorizontalDivider()
+            }
+
+            item {
                 Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("GitHub Tools 1.5 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
-                        style = MaterialTheme.typography.bodySmall)
+                Spacer(modifier = Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            "GitHub Tools 1.6 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }

@@ -93,6 +93,19 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             authed("https://api.github.com$path").post(body).build()
         )
 
+    /** POST with an empty body (e.g. re-running a workflow). */
+    private fun postEmpty(path: String): JSONObject =
+        callJson(
+            authed("https://api.github.com$path")
+                .post(ByteArray(0).toRequestBody(jsonMediaType)).build()
+        )
+
+    /** DELETE with no body (e.g. deleting a secret). */
+    private fun deleteEmpty(path: String): JSONObject =
+        callJson(
+            authed("https://api.github.com$path").delete().build()
+        )
+
     /** RequestBody that reports bytes written (upload progress).
         NOTE (v1.5 fix): the delegate MUST be flushed through the
         wrapping BufferedSink. Without buffered.flush() the bytes
@@ -193,6 +206,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         name = o.optString("name"),
         fullName = o.optString("full_name"),
         ownerLogin = o.optJSONObject("owner")?.optString("login").orEmpty(),
+        ownerAvatarUrl = o.optJSONObject("owner")?.let { optNullableString(it, "avatar_url") },
         description = optNullableString(o, "description"),
         private = o.optBoolean("private"),
         fork = o.optBoolean("fork"),
@@ -426,11 +440,83 @@ class GitHubApi(private val tokenProvider: () -> String?) {
 
     /** Search all public repositories by name/description/readme. */
     @Throws(IOException::class, ApiException::class)
-    fun searchRepositories(query: String): List<GhRepo> {
-        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val o = get("/search/repositories?q=$encoded&per_page=30")
+    /** Global repository search (v1.6): sort + language filters. */
+    fun searchRepositories(query: String, sort: String? = null, language: String? = null): List<GhRepo> {
+        var q = query.trim()
+        if (!language.isNullOrBlank()) q += " language:${language.trim()}"
+        val encoded = java.net.URLEncoder.encode(q, "UTF-8")
+        val sortParam = when (sort) {
+            "stars", "forks", "updated" -> "&sort=$sort&order=desc"
+            else -> ""
+        }
+        val o = get("/search/repositories?q=$encoded&per_page=30$sortParam")
         val arr = o.optJSONArray("items") ?: JSONArray()
         return (0 until arr.length()).map { i -> parseRepo(arr.getJSONObject(i)) }
+    }
+
+    // ---------------- GitHub Actions (v1.6) ----------------
+
+    /** Latest workflow runs for a repo (newest first). */
+    fun listWorkflowRuns(owner: String, repo: String): List<GhWorkflowRun> {
+        val o = get("/repos/$owner/$repo/actions/runs?per_page=30")
+        val arr = o.optJSONArray("workflow_runs") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val r = arr.getJSONObject(i)
+            GhWorkflowRun(
+                id = r.optLong("id"),
+                name = r.optString("name"),
+                headBranch = optNullableString(r, "head_branch"),
+                headSha = r.optString("head_sha"),
+                status = r.optString("status"),
+                conclusion = optNullableString(r, "conclusion"),
+                createdAt = r.optString("created_at"),
+                htmlUrl = r.optString("html_url"),
+                runNumber = r.optInt("run_number")
+            )
+        }
+    }
+
+    /** Re-run the failed jobs of a workflow run. */
+    fun rerunFailedJobs(owner: String, repo: String, runId: Long) {
+        postEmpty("/repos/$owner/$repo/actions/runs/$runId/rerun-failed-jobs")
+    }
+
+    // ---------------- Actions secrets (v1.6) ----------------
+
+    /** Secret names only — GitHub never returns values. */
+    fun listSecrets(owner: String, repo: String): List<GhSecret> {
+        val o = get("/repos/$owner/$repo/actions/secrets?per_page=100")
+        val arr = o.optJSONArray("secrets") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val s = arr.getJSONObject(i)
+            GhSecret(
+                name = s.optString("name"),
+                createdAt = s.optString("created_at"),
+                updatedAt = s.optString("updated_at")
+            )
+        }
+    }
+
+    /** Public key used to encrypt a secret value (libsodium sealed box). */
+    fun getSecretsPublicKey(owner: String, repo: String): GhSecretsPublicKey {
+        val o = get("/repos/$owner/$repo/actions/secrets/public-key")
+        return GhSecretsPublicKey(
+            keyId = o.optString("key_id"),
+            key = o.optString("key")
+        )
+    }
+
+    /** Create or update a secret (value must already be sealed-box encrypted + Base64). */
+    fun putSecret(owner: String, repo: String, name: String, encryptedValue: String, keyId: String) {
+        val body = JSONObject()
+            .put("encrypted_value", encryptedValue)
+            .put("key_id", keyId)
+        put("/repos/$owner/$repo/actions/secrets/$name", body)
+    }
+
+    /** Delete a secret. */
+    fun deleteSecret(owner: String, repo: String, name: String) {
+        deleteEmpty("/repos/$owner/$repo/actions/secrets/$name")
     }
 
     /** Full recursive tree of a branch (truncated at 100k entries by GitHub). */

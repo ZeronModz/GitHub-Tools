@@ -152,240 +152,277 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             )
         }
     ) { padding ->
-        Column(
+        // One LazyColumn for the whole screen (v1.6 fix): the old
+        // root Column never scrolled, so the bottom content
+        // (progress, background jobs) was cut off and unreachable.
+        // Every section is an item here, so everything scrolls.
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            Text(
-                "Branch: $branch · Destination folder: ${targetDir.ifBlank { "(repo root)" }}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = targetDir,
-                onValueChange = { targetDir = it },
-                label = { Text("Destination folder in repo (blank = root)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Single file") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Whole folder") })
+            item {
+                Text(
+                    "Branch: $branch · Destination folder: ${targetDir.ifBlank { "(repo root)" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            item { Spacer(modifier = Modifier.height(8.dp)) }
+            item {
+                OutlinedTextField(
+                    value = targetDir,
+                    onValueChange = { targetDir = it },
+                    label = { Text("Destination folder in repo (blank = root)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
+            item {
+                TabRow(selectedTabIndex = tab) {
+                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Single file") })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Whole folder") })
+                }
+            }
+            item { Spacer(modifier = Modifier.height(16.dp)) }
 
             if (tab == 0) {
                 // ---------------- Single file ----------------
-                OutlinedButton(
-                    onClick = { pickFile.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.FileUpload, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (singleUri == null) "Choose a file" else singleName)
+                item {
+                    OutlinedButton(
+                        onClick = { pickFile.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.FileUpload, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (singleUri == null) "Choose a file" else singleName)
+                    }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    "Small files (≤ 1 MB) upload through the Contents API. Larger files use the blob/commit path — same result, one commit.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        val uri = singleUri ?: return@Button
-                        ensureNotificationPermission()
-                        viewModel.uploadSingleFile(uri, singleName, targetDir) { err ->
-                            singleError = err
-                        }
-                    },
-                    enabled = singleUri != null && uploadState !is UploadState.Collecting,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Upload file") }
-                val singleErrorMessage = singleError
-                if (singleErrorMessage != null) ErrorText(singleErrorMessage)
-            } else {
-                // ---------------- Whole folder (bulk) ----------------
-                OutlinedButton(
-                    onClick = { pickFolder.launch(null) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.DriveFolderUpload, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Choose a folder")
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "The folder's exact structure — every subfolder, every file name — is recreated in the repo in ONE commit. " +
-                        "Empty folders get a .gitkeep so they survive. .git is skipped. " +
-                        "Speed comes from parallel blob uploads (up to 8 at once). " +
-                        "Uploads run in the background — you can leave the app, and if an upload stops it resumes from where it left off.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                if (bulkFiles.isNotEmpty()) {
-                    val totalBytes = bulkFiles.sumOf { it.size }
+                item { Spacer(modifier = Modifier.height(12.dp)) }
+                item {
                     Text(
-                        "${bulkFiles.size} files · ${formatSize(totalBytes)}",
-                        style = MaterialTheme.typography.titleMedium
+                        "Small files (≤ 1 MB) upload through the Contents API. Larger files use the blob/commit path — same result, one commit.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                item { Spacer(modifier = Modifier.height(12.dp)) }
+                item {
                     Button(
                         onClick = {
+                            val uri = singleUri ?: return@Button
                             ensureNotificationPermission()
-                            viewModel.startBulkUpload(targetDir)
+                            viewModel.uploadSingleFile(uri, singleName, targetDir) { err ->
+                                singleError = err
+                            }
                         },
-                        enabled = uploadState !is UploadState.Collecting,
+                        enabled = singleUri != null && uploadState !is UploadState.Collecting,
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Start bulk upload") }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Preview (first 20):", style = MaterialTheme.typography.labelMedium)
-                    LazyColumn(modifier = Modifier.weight(1f)) {
-                        items(bulkFiles.take(20), key = { it.relativePath }) { file ->
-                            Text(
-                                file.relativePath,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (bulkFiles.size > 20) {
-                            item { Text("…and ${bulkFiles.size - 20} more", style = MaterialTheme.typography.bodySmall) }
-                        }
+                    ) { Text("Upload file") }
+                }
+                val singleErrorMessage = singleError
+                if (singleErrorMessage != null) item { ErrorText(singleErrorMessage) }
+            } else {
+                // ---------------- Whole folder (bulk) ----------------
+                item {
+                    OutlinedButton(
+                        onClick = { pickFolder.launch(null) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.DriveFolderUpload, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Choose a folder")
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+                item {
+                    Text(
+                        "The folder's exact structure — every subfolder, every file name — is recreated in the repo in ONE commit. " +
+                            "Empty folders get a .gitkeep so they survive. .git is skipped. " +
+                            "Speed comes from parallel blob uploads (up to 8 at once). " +
+                            "Uploads run in the background — you can leave the app, and if an upload stops it resumes from where it left off.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(12.dp)) }
+                if (bulkFiles.isNotEmpty()) {
+                    val totalBytes = bulkFiles.sumOf { it.size }
+                    item {
+                        Text(
+                            "${bulkFiles.size} files · ${formatSize(totalBytes)}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    item {
+                        Button(
+                            onClick = {
+                                ensureNotificationPermission()
+                                viewModel.startBulkUpload(targetDir)
+                            },
+                            enabled = uploadState !is UploadState.Collecting,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Start bulk upload") }
+                    }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    item { Text("Preview (first 20):", style = MaterialTheme.typography.labelMedium) }
+                    items(bulkFiles.take(20), key = { it.relativePath }) { file ->
+                        Text(
+                            file.relativePath,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (bulkFiles.size > 20) {
+                        item { Text("…and ${bulkFiles.size - 20} more", style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            item { Spacer(modifier = Modifier.height(16.dp)) }
 
             // ---------------- Shared progress / result ----------------
             when (val state = uploadState) {
                 is UploadState.Collecting -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(state.message)
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(state.message)
+                        }
                     }
                 }
                 is UploadState.Running -> {
-                    Text(
-                        "Uploading… ${state.done} done · ${state.failed} failed · ${state.total} total",
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    item {
+                        Text(
+                            "Uploading… ${state.done} done · ${state.failed} failed · ${state.total} total",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
                     // Live byte progress (v1.4): the bar moves while a
                     // big file is still sending, instead of sitting at
                     // 0% until the file finishes.
                     if (state.totalBytes > 0) {
-                        LinearProgressIndicator(
-                            progress = {
-                                (state.uploadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "${formatSize(state.uploadedBytes)} of ${formatSize(state.totalBytes)}" +
-                                (state.etaSeconds?.let { " · ${formatEta(it)} left" } ?: ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        item {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (state.uploadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(4.dp)) }
+                        item {
+                            Text(
+                                "${formatSize(state.uploadedBytes)} of ${formatSize(state.totalBytes)}" +
+                                    (state.etaSeconds?.let { " · ${formatEta(it)} left" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                     if (state.folders.isNotEmpty()) {
-                        Text(
-                            "Folders: ${state.folders.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        item {
+                            Text(
+                                "Folders: ${state.folders.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
-                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
-                        items(state.files, key = { it.relativePath }) { file ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                when (file.state) {
-                                    UploadFileState.DONE -> Icon(
-                                        Icons.Filled.CheckCircle, contentDescription = "Done",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    UploadFileState.FAILED -> Icon(
-                                        Icons.Filled.Error, contentDescription = "Failed",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                    UploadFileState.UPLOADING -> CircularProgressIndicator(
-                                        modifier = Modifier
-                                            .width(24.dp)
-                                            .height(24.dp)
-                                    )
-                                    UploadFileState.QUEUED -> Icon(
-                                        Icons.Filled.HourglassEmpty, contentDescription = "Queued",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    items(state.files, key = { it.relativePath }) { file ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (file.state) {
+                                UploadFileState.DONE -> Icon(
+                                    Icons.Filled.CheckCircle, contentDescription = "Done",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                UploadFileState.FAILED -> Icon(
+                                    Icons.Filled.Error, contentDescription = "Failed",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                                UploadFileState.UPLOADING -> CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(24.dp)
+                                )
+                                UploadFileState.QUEUED -> Icon(
+                                    Icons.Filled.HourglassEmpty, contentDescription = "Queued",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(file.relativePath, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (file.state == UploadFileState.UPLOADING && file.size > 0) {
+                                    Text(
+                                        "${formatSize(file.uploadedBytes)} of ${formatSize(file.size)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(file.relativePath, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall)
-                                    if (file.state == UploadFileState.UPLOADING && file.size > 0) {
-                                        Text(
-                                            "${formatSize(file.uploadedBytes)} of ${formatSize(file.size)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (file.error != null) {
-                                        Text(file.error, style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error)
-                                    }
+                                if (file.error != null) {
+                                    Text(file.error, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
                     }
                 }
                 is UploadState.Done -> {
-                    Text(state.message, color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (state.folders.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "Folders created: ${state.folders.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    item {
+                        Text(state.message, color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium)
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            viewModel.openUploadedFolder(state.targetDir)
-                            onBack()
-                        }) {
-                            Text("Open folder")
+                    if (state.folders.isNotEmpty()) {
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
+                        item {
+                            Text(
+                                "Folders created: ${state.folders.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (state.commitUrl != null) {
+                    }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.commitUrl)))
+                                viewModel.openUploadedFolder(state.targetDir)
+                                onBack()
                             }) {
-                                Icon(Icons.Filled.OpenInNew, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("View commit")
+                                Text("Open folder")
+                            }
+                            if (state.commitUrl != null) {
+                                OutlinedButton(onClick = {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.commitUrl)))
+                                }) {
+                                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("View commit")
+                                }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = { viewModel.clearUpload() }) { Text("Upload another") }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    item { TextButton(onClick = { viewModel.clearUpload() }) { Text("Upload another") } }
                 }
                 is UploadState.Error -> {
-                    ErrorText(state.message)
-                    OutlinedButton(onClick = { viewModel.retryFailedBulkUpload(targetDir) }) {
-                        Text("Retry failed files")
+                    item { ErrorText(state.message) }
+                    item {
+                        OutlinedButton(onClick = { viewModel.retryFailedBulkUpload(targetDir) }) {
+                            Text("Retry failed files")
+                        }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(onClick = { viewModel.clearUpload() }) { Text("Dismiss") }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    item { TextButton(onClick = { viewModel.clearUpload() }) { Text("Dismiss") } }
                 }
                 is UploadState.Idle -> Unit
             }
@@ -395,20 +432,21 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 .filter { it.owner == repo?.ownerLogin && it.repo == repo?.name }
                 .sortedByDescending { it.updatedAt }
             if (jobsForRepo.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Background uploads", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Uploads keep running when you leave the app. If one stops, it resumes from where it left off — finished files are never uploaded again.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    jobsForRepo.take(5).forEach { job ->
-                        UploadJobRow(job = job, viewModel = viewModel)
-                    }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
+                item { Text("Background uploads", style = MaterialTheme.typography.titleMedium) }
+                item {
+                    Text(
+                        "Uploads keep running when you leave the app. If one stops, it resumes from where it left off — finished files are never uploaded again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+                items(jobsForRepo.take(5), key = { it.id }) { job ->
+                    UploadJobRow(job = job, viewModel = viewModel)
                 }
             }
+            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }

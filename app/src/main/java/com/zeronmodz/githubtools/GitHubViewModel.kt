@@ -21,8 +21,11 @@ import com.zeronmodz.githubtools.data.GhIssue
 import com.zeronmodz.githubtools.data.GhPull
 import com.zeronmodz.githubtools.data.GhRelease
 import com.zeronmodz.githubtools.data.GhRepo
+import com.zeronmodz.githubtools.data.GhSecret
 import com.zeronmodz.githubtools.data.GhUser
+import com.zeronmodz.githubtools.data.GhWorkflowRun
 import com.zeronmodz.githubtools.data.GitHubApi
+import com.zeronmodz.githubtools.data.SecretCrypto
 import com.zeronmodz.githubtools.data.JobState
 import com.zeronmodz.githubtools.data.LocalFile
 import com.zeronmodz.githubtools.data.SettingsStore
@@ -223,7 +226,24 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     private val _hubBranches = MutableStateFlow<List<String>>(emptyList())
     val hubBranches: StateFlow<List<String>> = _hubBranches.asStateFlow()
 
-    // Global repository search (v1.5).
+    // Global repository search (v1.5). Query / sort / language live
+    // in the ViewModel (v1.6 fix): the search text used to be local
+    // to the screen, so going to a repo and back emptied the box
+    // while the old results stayed on screen.
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    // 0 = My Repos, 1 = GitHub (v1.6: two separate search sections).
+    private val _searchTab = MutableStateFlow(0)
+    val searchTab: StateFlow<Int> = _searchTab.asStateFlow()
+
+    // GitHub search sort: null = best match, "stars", "forks", "updated".
+    private val _searchSort = MutableStateFlow<String?>(null)
+    val searchSort: StateFlow<String?> = _searchSort.asStateFlow()
+
+    private val _searchLanguage = MutableStateFlow("")
+    val searchLanguage: StateFlow<String> = _searchLanguage.asStateFlow()
+
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching.asStateFlow()
 
@@ -232,6 +252,13 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    // GitHub Actions (v1.6): workflow runs + secrets, as hub tabs.
+    private val _workflowRuns = MutableStateFlow<List<GhWorkflowRun>>(emptyList())
+    val workflowRuns: StateFlow<List<GhWorkflowRun>> = _workflowRuns.asStateFlow()
+
+    private val _secrets = MutableStateFlow<List<GhSecret>>(emptyList())
+    val secrets: StateFlow<List<GhSecret>> = _secrets.asStateFlow()
 
     private val _issueFilter = MutableStateFlow("open")
     val issueFilter: StateFlow<String> = _issueFilter.asStateFlow()
@@ -268,6 +295,8 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                     2 -> _pulls.value = api.listPulls(repo.ownerLogin, repo.name, _pullFilter.value)
                     3 -> _releases.value = api.listReleases(repo.ownerLogin, repo.name)
                     4 -> _hubBranches.value = api.listBranches(repo.ownerLogin, repo.name)
+                    5 -> _workflowRuns.value = api.listWorkflowRuns(repo.ownerLogin, repo.name)
+                    6 -> _secrets.value = api.listSecrets(repo.ownerLogin, repo.name)
                 }
             } catch (e: Exception) {
                 _hubError.value = e.message ?: "Could not load"
@@ -275,6 +304,70 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 _hubLoading.value = false
             }
         }
+    }
+
+    /** Re-run the failed jobs of a workflow run, then refresh. */
+    fun rerunWorkflow(runId: Long) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.rerunFailedJobs(repo.ownerLogin, repo.name, runId)
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not re-run"
+            }
+        }
+    }
+
+    /** Create (or update) an Actions secret: fetch the repo public
+        key, sealed-box encrypt the value, then PUT it. */
+    fun createSecret(name: String, value: String, onDone: (String?) -> Unit) {
+        val repo = _currentRepo.value ?: run { onDone("No repository selected"); return }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val pub = api.getSecretsPublicKey(repo.ownerLogin, repo.name)
+                val encrypted = SecretCrypto.encrypt(pub.key, value)
+                api.putSecret(repo.ownerLogin, repo.name, name, encrypted, pub.keyId)
+                loadHub()
+                withContext(Dispatchers.Main) { onDone(null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(e.message ?: "Could not save secret") }
+            }
+        }
+    }
+
+    /** Delete an Actions secret, then refresh. */
+    fun deleteSecret(name: String) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.deleteSecret(repo.ownerLogin, repo.name, name)
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not delete secret"
+            }
+        }
+    }
+
+    /** Search tab: 0 = My Repos, 1 = GitHub. */
+    fun setSearchTab(tab: Int) {
+        _searchTab.value = tab
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    /** GitHub search sort (null = best match) — re-runs the search. */
+    fun setSearchSort(sort: String?) {
+        _searchSort.value = sort
+        searchRepos(_searchQuery.value)
+    }
+
+    /** GitHub search language filter — re-runs the search. */
+    fun setSearchLanguage(language: String) {
+        _searchLanguage.value = language
+        searchRepos(_searchQuery.value)
     }
 
     /** Create a branch from the current branch's head, then refresh. */
@@ -306,8 +399,10 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Search all public repositories by name / description / readme. */
+    /** Search all public repositories by name / description / readme,
+        with the current sort + language filters. */
     fun searchRepos(query: String) {
+        _searchQuery.value = query
         if (query.isBlank()) {
             _searchResults.value = emptyList()
             _searchError.value = null
@@ -317,7 +412,11 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
             _searching.value = true
             _searchError.value = null
             try {
-                _searchResults.value = api.searchRepositories(query.trim())
+                _searchResults.value = api.searchRepositories(
+                    query.trim(),
+                    sort = _searchSort.value,
+                    language = _searchLanguage.value.ifBlank { null }
+                )
             } catch (e: Exception) {
                 _searchError.value = e.message ?: "Search failed"
             } finally {

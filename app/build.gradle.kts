@@ -12,8 +12,8 @@ android {
         applicationId = "com.zeronmodz.githubtools"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
     }
 
     buildFeatures {
@@ -95,6 +95,8 @@ dependencies {
     implementation(libs.sora.language.java)
     // Desugaring — mandatory for sora language-textmate below API 33.
     coreLibraryDesugaring(libs.desugar.jdk.libs)
+    // LazySodium — sealed-box encryption for GitHub Actions secrets.
+    implementation(libs.lazysodium.android)
 
     // Jetpack Compose + Material 3 (versions from the BOM).
     implementation(platform(libs.androidx.compose.bom))

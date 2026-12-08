@@ -25,7 +25,10 @@ data class GhRepo(
     val sizeKb: Int,
     val defaultBranch: String,
     val updatedAt: String,
-    val htmlUrl: String
+    val htmlUrl: String,
+    // Owner avatar (v1.6): shown in search result cards so it is
+    // obvious whose repository it is.
+    val ownerAvatarUrl: String? = null
 )
 
 /** One entry of a recursive git tree (GET /git/trees/{branch}?recursive=1). */
@@ -138,4 +141,30 @@ data class DeviceCode(
     val verificationUri: String,
     val expiresInSeconds: Int,
     val intervalSeconds: Int
+)
+
+/** One GitHub Actions workflow run (v1.6). */
+data class GhWorkflowRun(
+    val id: Long,
+    val name: String,
+    val headBranch: String?,
+    val headSha: String,
+    val status: String,
+    val conclusion: String?,
+    val createdAt: String,
+    val htmlUrl: String,
+    val runNumber: Int
+)
+
+/** One Actions secret — GitHub returns names only, never values (v1.6). */
+data class GhSecret(
+    val name: String,
+    val createdAt: String,
+    val updatedAt: String
+)
+
+/** Repo public key for encrypting a secret value (v1.6). */
+data class GhSecretsPublicKey(
+    val keyId: String,
+    val key: String
 )

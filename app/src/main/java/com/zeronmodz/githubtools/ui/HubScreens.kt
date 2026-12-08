@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.GhIssue
 import com.zeronmodz.githubtools.data.GhPull
+import com.zeronmodz.githubtools.data.GhSecret
+import com.zeronmodz.githubtools.data.GhWorkflowRun
 
 /**
  * Repo hub (v1.4): Commits, Issues, Pull Requests and Releases for
@@ -66,12 +69,16 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val commits by viewModel.commits.collectAsState()
     val releases by viewModel.releases.collectAsState()
     val hubBranches by viewModel.hubBranches.collectAsState()
+    val workflowRuns by viewModel.workflowRuns.collectAsState()
+    val secrets by viewModel.secrets.collectAsState()
     val currentBranch by viewModel.currentBranch.collectAsState()
     var selectedIssue by remember { mutableStateOf<GhIssue?>(null) }
     var selectedPull by remember { mutableStateOf<GhPull?>(null) }
     var showNewIssue by remember { mutableStateOf(false) }
     var showNewBranch by remember { mutableStateOf(false) }
     var branchToDelete by remember { mutableStateOf<String?>(null) }
+    var showNewSecret by remember { mutableStateOf(false) }
+    var secretToDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { viewModel.loadHub() }
 
@@ -92,12 +99,18 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(selectedTabIndex = tab) {
+            // Scrollable tabs (v1.6 fix): with 5+ tabs a fixed TabRow
+            // squeezes every label until it wraps ("Com mits",
+            // "Branc hes"). A scrollable row gives each tab its
+            // natural width instead.
+            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
                 Tab(selected = tab == 0, onClick = { viewModel.setHubTab(0) }, text = { Text("Commits") })
                 Tab(selected = tab == 1, onClick = { viewModel.setHubTab(1) }, text = { Text("Issues") })
                 Tab(selected = tab == 2, onClick = { viewModel.setHubTab(2) }, text = { Text("Pulls") })
                 Tab(selected = tab == 3, onClick = { viewModel.setHubTab(3) }, text = { Text("Releases") })
                 Tab(selected = tab == 4, onClick = { viewModel.setHubTab(4) }, text = { Text("Branches") })
+                Tab(selected = tab == 5, onClick = { viewModel.setHubTab(5) }, text = { Text("Actions") })
+                Tab(selected = tab == 6, onClick = { viewModel.setHubTab(6) }, text = { Text("Secrets") })
             }
             if (loading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -132,6 +145,18 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         defaultBranch = repo?.defaultBranch ?: "",
                         onNew = { showNewBranch = true },
                         onDelete = { branchToDelete = it }
+                    )
+                    5 -> ActionsTab(
+                        runs = workflowRuns,
+                        onRerun = { viewModel.rerunWorkflow(it) },
+                        onOpen = { url ->
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    )
+                    6 -> SecretsTab(
+                        secrets = secrets,
+                        onNew = { showNewSecret = true },
+                        onDelete = { secretToDelete = it }
                     )
                 }
             }
@@ -295,6 +320,72 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { branchToDelete = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (showNewSecret) {
+        var name by remember { mutableStateOf("") }
+        var value by remember { mutableStateOf("") }
+        var createError by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showNewSecret = false },
+            title = { Text("New secret") },
+            text = {
+                Column {
+                    Text(
+                        "The value is encrypted on this device (libsodium sealed box) before it is sent to GitHub. " +
+                            "GitHub never shows a secret value again — only its name.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it },
+                        label = { Text("Secret name") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = value, onValueChange = { value = it },
+                        label = { Text("Secret value") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    if (createError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(createError!!, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (name.isBlank()) { createError = "Name is required"; return@TextButton }
+                        if (value.isBlank()) { createError = "Value is required"; return@TextButton }
+                        busy = true
+                        viewModel.createSecret(name.trim(), value) { err ->
+                            busy = false
+                            if (err == null) showNewSecret = false else createError = err
+                        }
+                    },
+                    enabled = !busy
+                ) { Text("Save secret") }
+            },
+            dismissButton = { TextButton(onClick = { showNewSecret = false }) { Text("Cancel") } }
+        )
+    }
+
+    val deleteSecret = secretToDelete
+    if (deleteSecret != null) {
+        AlertDialog(
+            onDismissRequest = { secretToDelete = null },
+            title = { Text("Delete secret?") },
+            text = { Text("Delete secret \"$deleteSecret\"? Workflows using it will fail. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteSecret(deleteSecret)
+                    secretToDelete = null
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { secretToDelete = null }) { Text("Cancel") } }
         )
     }
 }
@@ -515,6 +606,106 @@ private fun BranchesTab(
                         TextButton(onClick = { onDelete(branch) }) {
                             Text("Delete", color = MaterialTheme.colorScheme.error)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionsTab(
+    runs: List<GhWorkflowRun>,
+    onRerun: (Long) -> Unit,
+    onOpen: (String) -> Unit
+) {
+    if (runs.isEmpty()) {
+        EmptyState("No workflow runs yet.")
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(runs, key = { it.id }) { run ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(run.htmlUrl) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "${run.name} · #${run.runNumber}",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        listOfNotNull(
+                            run.headBranch,
+                            run.status,
+                            run.conclusion,
+                            run.createdAt.take(10)
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when (run.conclusion) {
+                            "success" -> MaterialTheme.colorScheme.primary
+                            "failure", "cancelled", "timed_out" -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                if (run.conclusion == "failure" || run.conclusion == "cancelled" || run.conclusion == "timed_out") {
+                    TextButton(onClick = { onRerun(run.id) }) { Text("Re-run") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecretsTab(
+    secrets: List<GhSecret>,
+    onNew: () -> Unit,
+    onDelete: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "GitHub never shows secret values — only names.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = onNew) { Text("New secret") }
+        }
+        if (secrets.isEmpty()) {
+            EmptyState("No secrets.")
+            return
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(secrets, key = { it.name }) { secret ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(secret.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Updated ${secret.updatedAt.take(10)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { onDelete(secret.name) }) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

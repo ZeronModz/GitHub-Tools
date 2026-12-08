@@ -163,6 +163,11 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     @Throws(IOException::class, ApiException::class)
     fun getUser(): GhUser {
         val o = get("/user")
+        return parseUser(o)
+    }
+
+    /** Parse a user object (full /user response or a list entry). */
+    private fun parseUser(o: JSONObject): GhUser {
         return GhUser(
             login = o.optString("login"),
             name = optNullableString(o, "name"),
@@ -495,6 +500,73 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         val o = get("/search/repositories?q=$encoded&per_page=30$sortParam")
         val arr = o.optJSONArray("items") ?: JSONArray()
         return (0 until arr.length()).map { i -> parseRepo(arr.getJSONObject(i)) }
+    }
+
+    // ---------------- Notifications (v1.8) ----------------
+
+    /** The user's notifications (newest first, read + unread). */
+    fun listNotifications(): List<GhNotification> {
+        val arr = getArray("/notifications?all=true&per_page=30")
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val subject = o.optJSONObject("subject") ?: JSONObject()
+            val repo = o.optJSONObject("repository") ?: JSONObject()
+            GhNotification(
+                id = o.optString("id"),
+                reason = o.optString("reason"),
+                unread = o.optBoolean("unread"),
+                subjectTitle = subject.optString("title"),
+                subjectType = subject.optString("type"),
+                repoFullName = repo.optString("full_name"),
+                updatedAt = o.optString("updated_at")
+            )
+        }
+    }
+
+    /** Mark every notification as read. */
+    fun markAllNotificationsRead() {
+        put("/notifications", JSONObject())
+    }
+
+    /** Mark one notification thread as read. */
+    fun markNotificationRead(id: String) {
+        patch("/notifications/threads/$id", JSONObject())
+    }
+
+    // ---------------- Code search (v1.8) ----------------
+
+    /** Search code across all public repositories. */
+    fun searchCode(query: String): List<GhCodeResult> {
+        if (query.isBlank()) return emptyList()
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val o = get("/search/code?q=$encoded&per_page=30")
+        val arr = o.optJSONArray("items") ?: return emptyList()
+        return (0 until arr.length()).map { i ->
+            val item = arr.getJSONObject(i)
+            val repo = item.optJSONObject("repository") ?: JSONObject()
+            val owner = repo.optJSONObject("owner") ?: JSONObject()
+            GhCodeResult(
+                name = item.optString("name"),
+                path = item.optString("path"),
+                repoFullName = repo.optString("full_name"),
+                repoOwnerAvatarUrl = optNullableString(owner, "avatar_url"),
+                htmlUrl = item.optString("html_url")
+            )
+        }
+    }
+
+    // ---------------- People: followers / following (v1.8) ----------------
+
+    /** People who follow the user. */
+    fun listFollowers(): List<GhUser> {
+        val arr = getArray("/user/followers?per_page=100")
+        return (0 until arr.length()).map { i -> parseUser(arr.getJSONObject(i)) }
+    }
+
+    /** People the user follows. */
+    fun listFollowing(): List<GhUser> {
+        val arr = getArray("/user/following?per_page=100")
+        return (0 until arr.length()).map { i -> parseUser(arr.getJSONObject(i)) }
     }
 
     // ---------------- GitHub Actions (v1.6) ----------------

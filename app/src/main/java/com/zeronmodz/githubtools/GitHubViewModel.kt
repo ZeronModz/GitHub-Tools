@@ -16,9 +16,11 @@ import androidx.work.workDataOf
 import com.zeronmodz.githubtools.data.BulkUploader
 import com.zeronmodz.githubtools.data.DeviceCode
 import com.zeronmodz.githubtools.data.FileContent
+import com.zeronmodz.githubtools.data.GhCodeResult
 import com.zeronmodz.githubtools.data.GhCommit
 import com.zeronmodz.githubtools.data.GhGist
 import com.zeronmodz.githubtools.data.GhIssue
+import com.zeronmodz.githubtools.data.GhNotification
 import com.zeronmodz.githubtools.data.GhPull
 import com.zeronmodz.githubtools.data.GhRelease
 import com.zeronmodz.githubtools.data.GhRepo
@@ -324,6 +326,115 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 _starredError.value = e.message ?: "Could not load starred repos"
             } finally {
                 _starredLoading.value = false
+            }
+        }
+    }
+
+    // Notifications, code search, people (v1.8).
+    private val _notifications = MutableStateFlow<List<GhNotification>>(emptyList())
+    val notifications: StateFlow<List<GhNotification>> = _notifications.asStateFlow()
+
+    private val _notificationsLoading = MutableStateFlow(false)
+    val notificationsLoading: StateFlow<Boolean> = _notificationsLoading.asStateFlow()
+
+    private val _notificationsError = MutableStateFlow<String?>(null)
+    val notificationsError: StateFlow<String?> = _notificationsError.asStateFlow()
+
+    private val _codeResults = MutableStateFlow<List<GhCodeResult>>(emptyList())
+    val codeResults: StateFlow<List<GhCodeResult>> = _codeResults.asStateFlow()
+
+    private val _codeSearching = MutableStateFlow(false)
+    val codeSearching: StateFlow<Boolean> = _codeSearching.asStateFlow()
+
+    private val _codeError = MutableStateFlow<String?>(null)
+    val codeError: StateFlow<String?> = _codeError.asStateFlow()
+
+    private val _followers = MutableStateFlow<List<GhUser>>(emptyList())
+    val followers: StateFlow<List<GhUser>> = _followers.asStateFlow()
+
+    private val _following = MutableStateFlow<List<GhUser>>(emptyList())
+    val following: StateFlow<List<GhUser>> = _following.asStateFlow()
+
+    private val _peopleLoading = MutableStateFlow(false)
+    val peopleLoading: StateFlow<Boolean> = _peopleLoading.asStateFlow()
+
+    private val _peopleError = MutableStateFlow<String?>(null)
+    val peopleError: StateFlow<String?> = _peopleError.asStateFlow()
+
+    /** Load the user's notifications. */
+    fun loadNotifications() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _notificationsLoading.value = true
+            _notificationsError.value = null
+            try {
+                _notifications.value = api.listNotifications()
+            } catch (e: Exception) {
+                _notificationsError.value = e.message ?: "Could not load notifications"
+            } finally {
+                _notificationsLoading.value = false
+            }
+        }
+    }
+
+    /** Mark every notification as read, then refresh. */
+    fun markAllNotificationsRead() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.markAllNotificationsRead()
+                loadNotifications()
+            } catch (e: Exception) {
+                _notificationsError.value = e.message ?: "Could not mark notifications read"
+            }
+        }
+    }
+
+    /** Mark one notification as read and remove it from the list. */
+    fun markNotificationRead(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.markNotificationRead(id)
+                _notifications.value = _notifications.value.map {
+                    if (it.id == id) it.copy(unread = false) else it
+                }
+            } catch (e: Exception) {
+                _notificationsError.value = e.message ?: "Could not mark notification read"
+            }
+        }
+    }
+
+    /** Search code across GitHub (third Search tab). */
+    fun searchCode(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            _codeResults.value = emptyList()
+            _codeError.value = null
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _codeSearching.value = true
+            _codeError.value = null
+            try {
+                _codeResults.value = api.searchCode(q)
+            } catch (e: Exception) {
+                _codeError.value = e.message ?: "Code search failed"
+            } finally {
+                _codeSearching.value = false
+            }
+        }
+    }
+
+    /** Load followers + following. */
+    fun loadPeople() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _peopleLoading.value = true
+            _peopleError.value = null
+            try {
+                _followers.value = api.listFollowers()
+                _following.value = api.listFollowing()
+            } catch (e: Exception) {
+                _peopleError.value = e.message ?: "Could not load people"
+            } finally {
+                _peopleLoading.value = false
             }
         }
     }
@@ -769,6 +880,10 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     val currentBranch: StateFlow<String> = _currentBranch.asStateFlow()
     private val _tree = MutableStateFlow<List<TreeEntry>>(emptyList())
     val tree: StateFlow<List<TreeEntry>> = _tree.asStateFlow()
+
+    /** The repo-root README, rendered below the file list (v1.8). */
+    private val _readmeMarkdown = MutableStateFlow<String?>(null)
+    val readmeMarkdown: StateFlow<String?> = _readmeMarkdown.asStateFlow()
     private val _currentDir = MutableStateFlow("")
     val currentDir: StateFlow<String> = _currentDir.asStateFlow()
     private val _browserLoading = MutableStateFlow(false)
@@ -800,6 +915,18 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Open a repo by owner/name (v1.8: from a notification). */
+    fun openRepoByName(owner: String, name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val repo = api.getRepo(owner, name)
+                withContext(Dispatchers.Main) { openRepo(repo) }
+            } catch (e: Exception) {
+                _browserError.value = e.message ?: "Could not open repository"
+            }
+        }
+    }
+
     fun switchBranch(branch: String) {
         _currentBranch.value = branch
         _currentDir.value = ""
@@ -818,9 +945,32 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         val branch = _currentBranch.value.ifBlank { repo.defaultBranch }
         _browserLoading.value = true
         _browserError.value = null
+        _readmeMarkdown.value = null
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                _tree.value = api.getTree(repo.ownerLogin, repo.name, branch)
+                val tree = api.getTree(repo.ownerLogin, repo.name, branch)
+                _tree.value = tree
+                // GitHub-style repo page (v1.8): load the README at
+                // the repo root so the browser can render it below
+                // the file list, the way github.com does.
+                val readmePath = tree.firstOrNull { entry ->
+                    !entry.isFolder && !entry.path.contains('/') &&
+                        (entry.name.equals("README.md", ignoreCase = true) ||
+                            entry.name.equals("README.markdown", ignoreCase = true) ||
+                            entry.name.equals("README", ignoreCase = true))
+                }?.path
+                if (readmePath != null) {
+                    try {
+                        val content = api.getFileContent(repo.ownerLogin, repo.name, readmePath, branch)
+                        val bytes = content.bytes
+                        if (bytes != null && !content.isBinary) {
+                            _readmeMarkdown.value = String(bytes, Charsets.UTF_8)
+                        }
+                    } catch (e: Exception) {
+                        // A README that fails to load must not block
+                        // the file list — it just stays hidden.
+                    }
+                }
             } catch (e: Exception) {
                 _browserError.value = e.message ?: "Could not load files"
             } finally {

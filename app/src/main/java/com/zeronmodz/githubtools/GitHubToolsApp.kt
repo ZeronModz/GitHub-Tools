@@ -12,6 +12,8 @@ import com.zeronmodz.githubtools.ui.BrowserScreen
 import com.zeronmodz.githubtools.ui.EditorScreen
 import com.zeronmodz.githubtools.ui.FileViewerScreen
 import com.zeronmodz.githubtools.ui.GistScreen
+import com.zeronmodz.githubtools.ui.NotificationsScreen
+import com.zeronmodz.githubtools.ui.PeopleScreen
 import com.zeronmodz.githubtools.ui.RepoHubScreen
 import com.zeronmodz.githubtools.ui.ReposScreen
 import com.zeronmodz.githubtools.ui.SearchScreen
@@ -36,6 +38,8 @@ object Routes {
     const val SEARCH = "search"
     const val GISTS = "gists"
     const val STARRED = "starred"
+    const val NOTIFICATIONS = "notifications"
+    const val PEOPLE = "people"
 }
 
 @Composable
@@ -83,6 +87,8 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onOpenGists = { navController.navigate(Routes.GISTS) },
                 onOpenStarred = { navController.navigate(Routes.STARRED) },
+                onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                onOpenPeople = { navController.navigate(Routes.PEOPLE) },
                 onSignOut = {
                     navController.navigate(Routes.AUTH) {
                         popUpTo(Routes.REPOS) { inclusive = true }
@@ -107,6 +113,19 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
             StarredScreen(
                 viewModel = viewModel,
                 onOpenRepo = { navController.navigate(Routes.BROWSER) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.NOTIFICATIONS) {
+            NotificationsScreen(
+                viewModel = viewModel,
+                onOpenRepo = { navController.navigate(Routes.BROWSER) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.PEOPLE) {
+            PeopleScreen(
+                viewModel = viewModel,
                 onBack = { navController.popBackStack() }
             )
         }

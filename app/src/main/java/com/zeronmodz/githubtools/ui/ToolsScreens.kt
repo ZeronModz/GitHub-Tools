@@ -2,6 +2,7 @@ package com.zeronmodz.githubtools.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -333,6 +337,219 @@ private fun StarredRepoRow(repo: GhRepo, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/**
+ * Notifications (v1.8): the user's GitHub notifications
+ * (newest first). An unread one is marked with a dot; tapping
+ * one marks it read and opens its repository. "Mark all read"
+ * clears the whole inbox.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotificationsScreen(
+    viewModel: GitHubViewModel,
+    onOpenRepo: () -> Unit,
+    onBack: () -> Unit
+) {
+    val notifications by viewModel.notifications.collectAsState()
+    val loading by viewModel.notificationsLoading.collectAsState()
+    val error by viewModel.notificationsError.collectAsState()
+
+    LaunchedEffect(Unit) { viewModel.loadNotifications() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Notifications") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { viewModel.markAllNotificationsRead() }) {
+                        Text("Mark all read")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        when {
+            loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center
+                ) { CircularProgressIndicator() }
+            }
+            error != null -> {
+                Box(modifier = Modifier.padding(padding).padding(16.dp)) { ErrorText(error!!) }
+            }
+            notifications.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "No notifications — you are all caught up.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    items(notifications, key = { it.id }) { notification ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.markNotificationRead(notification.id)
+                                    // Open the notification's repository.
+                                    val parts = notification.repoFullName.split("/")
+                                    if (parts.size == 2) {
+                                        viewModel.openRepoByName(parts[0], parts[1])
+                                        onOpenRepo()
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (notification.unread) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    notification.subjectTitle,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (notification.unread) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        notification.repoFullName,
+                                        notification.subjectType,
+                                        notification.reason,
+                                        "Updated ${notification.updatedAt.take(10)}"
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * People (v1.8): who follows the user and who the user follows.
+ * Two tabs, avatar + login + name, tap to open the profile in
+ * the browser.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PeopleScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val followers by viewModel.followers.collectAsState()
+    val following by viewModel.following.collectAsState()
+    val loading by viewModel.peopleLoading.collectAsState()
+    val error by viewModel.peopleError.collectAsState()
+    var tab by remember { mutableStateOf(0) }
+
+    LaunchedEffect(Unit) { viewModel.loadPeople() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("People") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Followers (${followers.size})") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Following (${following.size})") })
+            }
+            val people = if (tab == 0) followers else following
+            when {
+                loading -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                error != null -> {
+                    Box(modifier = Modifier.weight(1f).padding(16.dp)) { ErrorText(error!!) }
+                }
+                people.isEmpty() -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (tab == 0) "No followers yet." else "Not following anyone yet.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(people, key = { it.login }) { person ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://github.com/${person.login}")
+                                            )
+                                        )
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!person.avatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = person.avatarUrl,
+                                        contentDescription = person.login,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        person.login,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (!person.name.isNullOrBlank()) {
+                                        Text(
+                                            person.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

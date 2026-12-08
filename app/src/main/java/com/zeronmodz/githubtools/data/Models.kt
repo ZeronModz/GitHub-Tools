@@ -179,3 +179,23 @@ data class GhGist(
     val htmlUrl: String,
     val createdAt: String
 )
+
+/** One GitHub notification (v1.8). */
+data class GhNotification(
+    val id: String,
+    val reason: String,
+    val unread: Boolean,
+    val subjectTitle: String,
+    val subjectType: String,
+    val repoFullName: String,
+    val updatedAt: String
+)
+
+/** One code-search result (v1.8). */
+data class GhCodeResult(
+    val name: String,
+    val path: String,
+    val repoFullName: String,
+    val repoOwnerAvatarUrl: String?,
+    val htmlUrl: String
+)

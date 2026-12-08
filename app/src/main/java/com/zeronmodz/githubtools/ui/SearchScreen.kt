@@ -1,5 +1,7 @@
 package com.zeronmodz.githubtools.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,6 +98,10 @@ fun SearchScreen(
     val sort by viewModel.searchSort.collectAsState()
     val language by viewModel.searchLanguage.collectAsState()
     val myRepos by viewModel.repos.collectAsState()
+    val codeResults by viewModel.codeResults.collectAsState()
+    val codeSearching by viewModel.codeSearching.collectAsState()
+    val codeError by viewModel.codeError.collectAsState()
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -116,17 +123,21 @@ fun SearchScreen(
             TabRow(selectedTabIndex = searchTab) {
                 Tab(selected = searchTab == 0, onClick = { viewModel.setSearchTab(0) }, text = { Text("My Repos") })
                 Tab(selected = searchTab == 1, onClick = { viewModel.setSearchTab(1) }, text = { Text("GitHub") })
+                Tab(selected = searchTab == 2, onClick = { viewModel.setSearchTab(2); viewModel.searchCode(query) }, text = { Text("Code") })
             }
             OutlinedTextField(
                 value = query,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                label = { Text(if (searchTab == 0) "Search my repositories" else "Search repositories") },
-                placeholder = { Text(if (searchTab == 0) "e.g. github-tools" else "e.g. android, kotlin, sora-editor") },
+                label = { Text(if (searchTab == 0) "Search my repositories" else if (searchTab == 1) "Search repositories" else "Search code") },
+                placeholder = { Text(if (searchTab == 0) "e.g. github-tools" else if (searchTab == 1) "e.g. android, kotlin, sora-editor" else "e.g. fun main, class MainActivity") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
-                    onSearch = { if (searchTab == 1) viewModel.searchRepos(query) }
+                    onSearch = {
+                        if (searchTab == 1) viewModel.searchRepos(query)
+                        else if (searchTab == 2) viewModel.searchCode(query)
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -164,7 +175,7 @@ fun SearchScreen(
                         }
                     }
                 }
-            } else {
+            } else if (searchTab == 1) {
                 // -------- GitHub: global search with a three-dot filter menu --------
                 SearchFilterRow(
                     sort = sort,
@@ -201,6 +212,79 @@ fun SearchScreen(
                                 SearchRepoRow(repo) {
                                     viewModel.openRepo(repo)
                                     onOpenRepo()
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // -------- Code: search code across GitHub (v1.8) --------
+                when {
+                    codeSearching -> {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) { CircularProgressIndicator() }
+                    }
+                    codeError != null -> {
+                        Box(modifier = Modifier.weight(1f).padding(16.dp)) { ErrorText(codeError!!) }
+                    }
+                    codeResults.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (query.isBlank()) "Search code on GitHub — type a word and press Search."
+                                else "No code found.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(modifier = Modifier.weight(1f)) {
+                            items(codeResults, key = { it.htmlUrl }) { result ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(result.htmlUrl))
+                                            )
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!result.repoOwnerAvatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = result.repoOwnerAvatarUrl,
+                                            contentDescription = result.repoFullName,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            result.name,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            result.path,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            result.repoFullName,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }

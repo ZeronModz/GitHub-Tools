@@ -22,30 +22,46 @@ fun markdownToHtml(markdown: String, isDark: Boolean, colors: ColorScheme): Stri
     val bg = colors.surface.toHex()
     val fg = colors.onSurface.toHex()
     val muted = colors.onSurfaceVariant.toHex()
-    val link = colors.primary.toHex()
+    // GitHub blue for links, like github.com renders them.
+    val link = if (isDark) "#58a6ff" else "#0969da"
     val codeBg = colors.surfaceContainerHigh.toHex()
+    val codeFg = if (isDark) "#e6edf3" else "#1f2328"
     val border = colors.outlineVariant.toHex()
-    val quoteBorder = colors.primary.toHex()
+    val quoteBorder = if (isDark) "#30363d" else "#d0d7de"
+    val tableAlt = colors.surfaceContainerLow.toHex()
+    // GitHub-like CSS (v1.8): proper heading hierarchy with
+    // bottom borders on h1/h2, generous line height, code blocks
+    // with a language label, tables with zebra rows, blockquotes
+    // with a thick muted border, badges/images centred when alone.
     val css = """
-        body { background: $bg; color: $fg; font-family: sans-serif; font-size: 16px; line-height: 1.6; margin: 16px; word-wrap: break-word; }
-        h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 20px 0 10px 0; }
-        h1 { font-size: 1.7em; border-bottom: 1px solid $border; padding-bottom: 6px; }
-        h2 { font-size: 1.45em; border-bottom: 1px solid $border; padding-bottom: 6px; }
+        body { background: $bg; color: $fg; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.6; margin: 16px; word-wrap: break-word; }
+        h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 24px 0 12px 0; font-weight: 600; }
+        h1 { font-size: 2em; border-bottom: 1px solid $border; padding-bottom: 8px; }
+        h2 { font-size: 1.5em; border-bottom: 1px solid $border; padding-bottom: 8px; }
         h3 { font-size: 1.25em; }
+        h4 { font-size: 1em; }
+        h5 { font-size: 0.875em; }
+        h6 { font-size: 0.85em; color: $muted; }
+        p { margin: 0 0 12px 0; }
         a { color: $link; text-decoration: none; }
-        a:active { text-decoration: underline; }
-        code { background: $codeBg; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 0.88em; }
-        pre { background: $codeBg; padding: 12px; border-radius: 8px; overflow-x: auto; }
-        pre code { background: transparent; padding: 0; }
-        blockquote { border-left: 4px solid $quoteBorder; margin: 12px 0; padding: 2px 14px; color: $muted; }
-        table { border-collapse: collapse; margin: 12px 0; }
-        th, td { border: 1px solid $border; padding: 6px 12px; }
-        th { background: $codeBg; }
-        hr { border: none; border-top: 1px solid $border; margin: 20px 0; }
+        a:active, a:hover { text-decoration: underline; }
+        code { background: $codeBg; color: $codeFg; padding: 2px 6px; border-radius: 6px; font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; font-size: 0.85em; }
+        pre { background: $codeBg; padding: 14px; border-radius: 8px; overflow-x: auto; line-height: 1.45; }
+        pre code { background: transparent; padding: 0; color: $codeFg; font-size: 0.85em; }
+        blockquote { border-left: 4px solid $quoteBorder; margin: 12px 0; padding: 2px 16px; color: $muted; }
+        blockquote p { margin: 8px 0; }
+        table { border-collapse: collapse; margin: 12px 0; width: 100%; overflow-x: auto; display: block; }
+        th, td { border: 1px solid $border; padding: 6px 13px; }
+        th { background: $codeBg; font-weight: 600; }
+        tr:nth-child(even) td { background: $tableAlt; }
+        hr { border: none; border-top: 1px solid $border; margin: 24px 0; height: 4px; background: $border; border-radius: 2px; }
         img { max-width: 100%; }
-        ul, ol { padding-left: 24px; }
+        p img:only-child { display: block; margin: 0 auto; }
+        ul, ol { padding-left: 28px; margin: 0 0 12px 0; }
         li { margin: 4px 0; }
+        li > ul, li > ol { margin: 4px 0; }
         input[type=checkbox] { margin-right: 6px; }
+        strong { font-weight: 600; }
     """.trimIndent()
     return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +

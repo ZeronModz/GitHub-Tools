@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,11 +71,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.ThemeMode
 import com.zeronmodz.githubtools.data.TreeEntry
@@ -111,6 +118,10 @@ fun BrowserScreen(
     var snack by remember { mutableStateOf<String?>(null) }
 
     val tree by viewModel.tree.collectAsState()
+    val readmeMarkdown by viewModel.readmeMarkdown.collectAsState()
+    val themeMode by viewModel.settingsStore.themeMode
+        .collectAsState(initial = ThemeMode.SYSTEM)
+    val isDark = effectiveDark(themeMode)
     val children = remember(tree, dir, filter) {
         viewModel.childrenOf(dir).filter {
             filter.isBlank() || it.name.contains(filter, ignoreCase = true)
@@ -252,6 +263,63 @@ fun BrowserScreen(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // GitHub-style repo header (v1.8, repo root only):
+                    // owner avatar, description, stars/forks/language
+                    // — the way github.com shows a repo's about box.
+                    if (dir.isEmpty() && repo != null) {
+                        val currentRepo = repo
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!currentRepo.ownerAvatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = currentRepo.ownerAvatarUrl,
+                                            contentDescription = currentRepo.ownerLogin,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            currentRepo.fullName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (!currentRepo.description.isNullOrBlank()) {
+                                            Text(
+                                                currentRepo.description,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            listOfNotNull(
+                                                if (currentRepo.private) "Private" else "Public",
+                                                currentRepo.language,
+                                                "★ ${currentRepo.stars}",
+                                                "⑂ ${currentRepo.forks}",
+                                                "Updated ${currentRepo.updatedAt.take(10)}"
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
                     items(children, key = { it.path }) { entry ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -318,6 +386,46 @@ fun BrowserScreen(
                                             confirmDelete = entry
                                         }
                                     )
+                                }
+                            }
+                        }
+                    }
+                    // GitHub-style README (v1.8, repo root only): the
+                    // README rendered below the file list, the way
+                    // github.com shows it. Tapping "Open full README"
+                    // opens the file in the viewer for the whole text.
+                    val readmeText = readmeMarkdown
+                    if (dir.isEmpty() && readmeText != null) {
+                        item {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "README",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                            )
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(4.dp)) {
+                                    MarkdownPreview(
+                                        markdown = readmeText,
+                                        isDark = isDark,
+                                        colors = MaterialTheme.colorScheme,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(480.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.openFile("README.md")
+                                            onOpenFile()
+                                        }
+                                    ) { Text("Open full README") }
                                 }
                             }
                         }

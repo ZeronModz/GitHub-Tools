@@ -11,6 +11,7 @@ import com.zeronmodz.githubtools.ui.AuthScreen
 import com.zeronmodz.githubtools.ui.BrowserScreen
 import com.zeronmodz.githubtools.ui.EditorScreen
 import com.zeronmodz.githubtools.ui.FileViewerScreen
+import com.zeronmodz.githubtools.ui.ContributorsScreen
 import com.zeronmodz.githubtools.ui.GistScreen
 import com.zeronmodz.githubtools.ui.NotificationsScreen
 import com.zeronmodz.githubtools.ui.PeopleScreen
@@ -40,6 +41,7 @@ object Routes {
     const val STARRED = "starred"
     const val NOTIFICATIONS = "notifications"
     const val PEOPLE = "people"
+    const val CONTRIBUTORS = "contributors"
 }
 
 @Composable
@@ -136,8 +138,24 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
                 onEdit = { navController.navigate(Routes.EDITOR) },
                 onUpload = { navController.navigate(Routes.UPLOAD) },
                 onOpenHub = { navController.navigate(Routes.HUB) },
+                onDownloadZip = { repo ->
+                    viewModel.downloadRepoZip(repo.ownerLogin, repo.name, viewModel.currentBranch.value)
+                },
+                onOpenContributors = { navController.navigate(Routes.CONTRIBUTORS) },
                 onBack = { navController.popBackStack() }
             )
+        }
+        composable(Routes.CONTRIBUTORS) {
+            val repo by viewModel.currentRepo.collectAsState()
+            val currentRepo = repo
+            if (currentRepo != null) {
+                ContributorsScreen(
+                    viewModel = viewModel,
+                    owner = currentRepo.ownerLogin,
+                    repo = currentRepo.name,
+                    onBack = { navController.popBackStack() }
+                )
+            }
         }
         composable(Routes.VIEWER) {
             FileViewerScreen(

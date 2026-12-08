@@ -12,8 +12,8 @@ android {
         applicationId = "com.zeronmodz.githubtools"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 11
+        versionName = "1.10"
     }
 
     buildFeatures {
@@ -97,6 +97,10 @@ dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     // LazySodium — sealed-box encryption for GitHub Actions secrets.
     implementation(libs.lazysodium.android)
+    // JGit — Fast (git push) upload (v1.10): one compressed packfile
+    // in one request for a whole folder, far faster than one REST
+    // blob POST per file and no REST secondary rate limit.
+    implementation(libs.jgit)
 
     // Jetpack Compose + Material 3 (versions from the BOM).
     implementation(platform(libs.androidx.compose.bom))

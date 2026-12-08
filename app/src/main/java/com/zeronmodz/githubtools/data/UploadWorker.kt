@@ -218,6 +218,88 @@ class UploadWorker(
             } catch (_: Exception) {
                 true
             }
+
+            // Upload method (v1.10): the user picks one per upload.
+            // DIRECT and FAST_PUSH return early on success; FAST_PUSH
+            // falls through to STANDARD if the push fails, so a JGit
+            // problem can never leave the user with no upload.
+            val method = UploadMethod.fromName(job.uploadMethod)
+            if (method == UploadMethod.DIRECT && files.size == 1) {
+                val file = files.first()
+                val bytes = BulkUploader.readBytes(applicationContext, file)
+                val commitSha = api.uploadFileDirect(
+                    owner = job.owner,
+                    repo = job.repo,
+                    path = file.relativePath,
+                    branch = job.branch,
+                    bytes = bytes,
+                    commitMessage = job.commitMessage
+                )
+                val doneFiles = job.files.map { f ->
+                    f.copy(state = UploadFileState.DONE, uploadedBytes = f.size)
+                }
+                job = job.copy(
+                    state = JobState.DONE,
+                    files = doneFiles,
+                    commitSha = commitSha,
+                    commitUrl = "https://github.com/${job.owner}/${job.repo}/commit/$commitSha"
+                )
+                store.save(job)
+                doneNotification(job)
+                return Result.success()
+            }
+            if (method == UploadMethod.FAST_PUSH) {
+                val pushed = try {
+                    val token = tokenStore.token ?: ""
+                    val login = try {
+                        api.getUser().login
+                    } catch (_: Exception) {
+                        job.owner
+                    }
+                    GitPushUploader.pushFiles(
+                        context = applicationContext,
+                        token = token,
+                        username = login,
+                        owner = job.owner,
+                        repo = job.repo,
+                        branch = job.branch,
+                        targetDir = job.targetDir,
+                        files = files,
+                        commitMessage = job.commitMessage,
+                        readBytes = { f -> BulkUploader.readBytes(applicationContext, f) },
+                        onProgress = { fraction, status ->
+                            rateLimitNote = null
+                            val current = store.get(jobId) ?: return@pushFiles
+                            val updatedFiles = current.files.map { f ->
+                                f.copy(uploadedBytes = (f.size * fraction).toLong())
+                            }
+                            store.save(current.copy(files = updatedFiles))
+                            postProgressNotification(current.copy(files = updatedFiles))
+                        }
+                    )
+                } catch (e: Exception) {
+                    // Fast push failed (no network, auth, clone, push
+                    // rejected) — fall through to the Standard REST
+                    // upload below instead of failing the job.
+                    rateLimitNote = "Fast push failed — using Standard upload"
+                    null
+                }
+                if (pushed != null) {
+                    val doneFiles = job.files.map { f ->
+                        f.copy(state = UploadFileState.DONE, uploadedBytes = f.size)
+                    }
+                    job = job.copy(
+                        state = JobState.DONE,
+                        files = doneFiles,
+                        commitSha = pushed.commitSha,
+                        commitUrl = pushed.commitUrl
+                    )
+                    store.save(job)
+                    doneNotification(job)
+                    return Result.success()
+                }
+            }
+
             val (blobShas, _) = BulkUploader.uploadBlobs(
                 api = api,
                 context = applicationContext,

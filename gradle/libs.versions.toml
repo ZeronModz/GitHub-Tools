@@ -42,6 +42,14 @@ desugar = "2.1.5"
 # secrets (GitHub requires the value encrypted with the repo public
 # key). POM + AAR verified 200 on repo1.maven.org 2026-12-08.
 lazysodium = "5.1.0"
+# JGit — pure-Java git client for the Fast (git push) upload (v1.10).
+# A real git push sends the whole folder as ONE compressed packfile
+# in ONE request, so it is far faster than one REST blob POST per
+# file and never hits the REST secondary rate limit. 6.10.0 is the
+# mature 6.x line (Java 11+, proven on Android by MGit/SGit);
+# POM + JAR verified 200 on repo1.maven.org 2026-12-08. Pulls in
+# JavaEWAH + slf4j-api + commons-codec (small, Android-safe).
+jgit = "6.10.0.202406032230-r"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -91,6 +99,8 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar" }
 # LazySodium — libsodium sealed-box encryption for Actions secrets.
 lazysodium-android = { group = "com.goterl", name = "lazysodium-android", version.ref = "lazysodium" }
+# JGit — Fast (git push) upload (v1.10). Pure-Java git client.
+jgit = { group = "org.eclipse.jgit", name = "org.eclipse.jgit", version.ref = "jgit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

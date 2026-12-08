@@ -553,3 +553,97 @@ fun PeopleScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
         }
     }
 }
+
+/**
+ * Contributors (v1.10): the people who committed to a repo, most
+ * commits first, with avatar, login, name and commit count. Tap
+ * opens the contributor's GitHub profile in the browser.
+ */
+@Composable
+fun ContributorsScreen(
+    viewModel: GitHubViewModel,
+    owner: String,
+    repo: String,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val contributors by viewModel.contributors.collectAsState()
+    val loading by viewModel.contributorsLoading.collectAsState()
+    val error by viewModel.contributorsError.collectAsState()
+    LaunchedEffect(owner, repo) { viewModel.loadContributors(owner, repo) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Contributors · $repo") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)
+        ) {
+            when {
+                loading -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                error != null -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(error ?: "Could not load contributors")
+                    }
+                }
+                contributors.isEmpty() -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("No contributors yet.")
+                    }
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(contributors, key = { it.login }) { person ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://github.com/${person.login}")
+                                        )
+                                        context.startActivity(intent)
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                AsyncImage(
+                                    model = person.avatarUrl,
+                                    contentDescription = person.login,
+                                    modifier = Modifier.size(40.dp).clip(CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(person.login, style = MaterialTheme.typography.titleMedium)
+                                    if (!person.name.isNullOrBlank()) {
+                                        Text(
+                                            person.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "${person.contributions} commits",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

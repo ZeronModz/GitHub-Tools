@@ -29,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +59,7 @@ import com.zeronmodz.githubtools.UploadState
 import com.zeronmodz.githubtools.data.JobState
 import com.zeronmodz.githubtools.data.UploadFileState
 import com.zeronmodz.githubtools.data.UploadJob
+import com.zeronmodz.githubtools.data.UploadMethod
 
 private fun displayName(context: android.content.Context, uri: Uri): String {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -79,6 +81,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val uploadState by viewModel.uploadState.collectAsState()
     val bulkFiles by viewModel.bulkFiles.collectAsState()
     val uploadJobs by viewModel.uploadJobs.collectAsState()
+    val uploadMethod by viewModel.uploadMethod.collectAsState()
     var tab by remember { mutableStateOf(0) } // 0 = single file, 1 = whole folder
     var targetDir by remember(dir) { mutableStateOf(dir) }
     var singleUri by remember { mutableStateOf<Uri?>(null) }
@@ -209,6 +212,18 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     )
                 }
                 item { Spacer(modifier = Modifier.height(12.dp)) }
+                // Upload method (v1.10): the user picks one per
+                // upload — Standard (API), Direct (1 request, single
+                // file only, fastest for one file), Fast (git push,
+                // fastest for big folders). The choice is remembered.
+                item {
+                    UploadMethodSelector(
+                        selected = uploadMethod,
+                        singleFile = true,
+                        onSelect = { viewModel.setUploadMethod(it) }
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(12.dp)) }
                 item {
                     Button(
                         onClick = {
@@ -254,6 +269,17 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Text(
                             "${bulkFiles.size} files · ${formatSize(totalBytes)}",
                             style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                    // Upload method (v1.10): Standard (API) or Fast
+                    // (git push — one packfile, fastest for big
+                    // folders). Direct is single-file only.
+                    item {
+                        UploadMethodSelector(
+                            selected = uploadMethod,
+                            singleFile = false,
+                            onSelect = { viewModel.setUploadMethod(it) }
                         )
                     }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
@@ -558,5 +584,61 @@ private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Upload method picker (v1.10). The user picks one per upload —
+ * whichever they want to use at the time — and the choice is
+ * remembered. Standard = REST Git Data API (reliable, resumable).
+ * Direct = Contents API, one request = file + commit (fastest for
+ * a single file; single-file tab only). Fast = real git push via
+ * JGit, one compressed packfile (fastest for big folders, no REST
+ * rate limit). If Fast fails the worker falls back to Standard.
+ */
+@Composable
+private fun UploadMethodSelector(
+    selected: UploadMethod,
+    singleFile: Boolean,
+    onSelect: (UploadMethod) -> Unit
+) {
+    Column {
+        Text(
+            "Upload method",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selected == UploadMethod.STANDARD,
+                onClick = { onSelect(UploadMethod.STANDARD) },
+                label = { Text("Standard") }
+            )
+            if (singleFile) {
+                FilterChip(
+                    selected = selected == UploadMethod.DIRECT,
+                    onClick = { onSelect(UploadMethod.DIRECT) },
+                    label = { Text("Direct · 1 request") }
+                )
+            }
+            FilterChip(
+                selected = selected == UploadMethod.FAST_PUSH,
+                onClick = { onSelect(UploadMethod.FAST_PUSH) },
+                label = { Text("Fast · git push") }
+            )
+        }
+        Text(
+            when (selected) {
+                UploadMethod.STANDARD ->
+                    "Reliable and resumable — the app retries GitHub's rate limit automatically."
+                UploadMethod.DIRECT ->
+                    "One request creates the file and its commit — the fastest way for a single file."
+                UploadMethod.FAST_PUSH ->
+                    "A real git push: the whole upload goes as one compressed packfile — fastest for big folders, no rate limit."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

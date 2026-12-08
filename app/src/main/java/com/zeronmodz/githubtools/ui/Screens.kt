@@ -69,6 +69,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -513,11 +514,19 @@ fun ReposScreen(
                     }
                 }
             } else {
+                // Pull to refresh (v1.10, Jetpack Material 3
+                // PullToRefreshBox) + smooth item placement so the
+                // list glides instead of jumping on reload.
+                PullToRefreshBox(
+                    isRefreshing = loading,
+                    onRefresh = { viewModel.loadRepos(refresh = true) }
+                ) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered, key = { it.id }) { repo ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItemPlacement()
                                 .clickable {
                                     viewModel.openRepo(repo)
                                     onOpenRepo()
@@ -624,6 +633,7 @@ fun ReposScreen(
                         }
                         Spacer(modifier = Modifier.height(72.dp))
                     }
+                }
                 }
             }
         }
@@ -1119,7 +1129,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            "GitHub Tools 1.9 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                            "GitHub Tools 1.10 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

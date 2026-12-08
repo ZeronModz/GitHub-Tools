@@ -233,7 +233,8 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             avatarUrl = optNullableString(o, "avatar_url"),
             publicRepos = o.optInt("public_repos"),
             followers = o.optInt("followers"),
-            following = o.optInt("following")
+            following = o.optInt("following"),
+            contributions = o.optInt("contributions")
         )
     }
 
@@ -294,6 +295,63 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     /** A public repo by owner/name (for browsing other people's repos). */
     @Throws(IOException::class, ApiException::class)
     fun getRepo(owner: String, name: String): GhRepo = parseRepo(get("/repos/$owner/$name"))
+
+    /**
+     * Repo tools (v1.10) — Fork, Watch, Contributors, Download ZIP.
+     * These are the everyday repo actions people use on github.com.
+     */
+    /** Forks the repo into the signed-in user's account. */
+    @Throws(IOException::class, ApiException::class)
+    fun forkRepo(owner: String, repo: String): GhRepo =
+        parseRepo(post("/repos/$owner/$repo/forks", JSONObject()))
+
+    /** Watches the repo (notifications for all activity). */
+    @Throws(IOException::class, ApiException::class)
+    fun watchRepo(owner: String, repo: String) {
+        put("/repos/$owner/$repo/subscription", JSONObject().put("subscribed", true))
+    }
+
+    /** Stops watching the repo. */
+    @Throws(IOException::class, ApiException::class)
+    fun unwatchRepo(owner: String, repo: String) {
+        deleteEmpty("/repos/$owner/$repo/subscription")
+    }
+
+    /** True when the signed-in user is watching the repo. */
+    @Throws(IOException::class, ApiException::class)
+    fun isWatching(owner: String, repo: String): Boolean {
+        return try {
+            get("/repos/$owner/$repo/subscription")
+            true
+        } catch (e: ApiException) {
+            if (e.code == 404) false else throw e
+        }
+    }
+
+    /** Top contributors (up to 100), most commits first. */
+    @Throws(IOException::class, ApiException::class)
+    fun listContributors(owner: String, repo: String): List<GhUser> {
+        val arr = getArray("/repos/$owner/$repo/contributors?per_page=100")
+        return (0 until arr.length()).map { parseUser(arr.getJSONObject(it)) }
+    }
+
+    /**
+     * Downloads the repo as a ZIP (the branch's latest snapshot)
+     * from codeload.github.com. Private repos need the token.
+     * Returns the raw ZIP bytes — the caller saves them to a file.
+     */
+    @Throws(IOException::class, ApiException::class)
+    fun downloadRepoZip(owner: String, repo: String, ref: String): ByteArray {
+        val url = "https://codeload.github.com/$owner/$repo/zip/refs/heads/$ref"
+        val request = authed(url).get().build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.bytes() ?: ByteArray(0)
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "Download failed (${response.code})")
+            }
+            return body
+        }
+    }
 
     /**
      * Nullable string from a JSON object. Android's bundled org.json
@@ -849,6 +907,39 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             requestBody
         }
         return postBody("/repos/$owner/$repo/git/blobs", counted).optString("sha")
+    }
+
+    /**
+     * Direct single-file upload through the Contents API (v1.10,
+     * the "Direct" method). ONE request creates the file AND its
+     * commit — the fastest way to upload a single file (the blob
+     * path needs blob + tree + commit + ref = 4 requests for one
+     * file). Only for single files: a folder would need one
+     * request AND one commit per file. If [existingSha] is given
+     * the file is updated instead of created. Returns the new
+     * commit SHA. Limit: GitHub caps Contents-API files at
+     * 100 MB; the caller checks the size first.
+     */
+    @Throws(IOException::class, ApiException::class)
+    fun uploadFileDirect(
+        owner: String,
+        repo: String,
+        path: String,
+        branch: String,
+        bytes: ByteArray,
+        commitMessage: String,
+        existingSha: String? = null
+    ): String {
+        val encodedPath = path.split("/").joinToString("/") { segment ->
+            java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        }
+        val body = JSONObject()
+            .put("message", commitMessage)
+            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("branch", branch)
+        if (existingSha != null) body.put("sha", existingSha)
+        val o = put("/repos/$owner/$repo/contents/$encodedPath", body)
+        return o.optJSONObject("commit")?.optString("sha").orEmpty()
     }
 
     /**

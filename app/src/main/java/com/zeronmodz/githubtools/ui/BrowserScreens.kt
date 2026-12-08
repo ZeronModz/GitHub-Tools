@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.zeronmodz.githubtools.GitHubViewModel
+import com.zeronmodz.githubtools.data.GhRepo
 import com.zeronmodz.githubtools.data.ThemeMode
 import com.zeronmodz.githubtools.data.TreeEntry
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -100,9 +101,12 @@ fun BrowserScreen(
     onEdit: () -> Unit,
     onUpload: () -> Unit,
     onOpenHub: () -> Unit = {},
+    onDownloadZip: (GhRepo) -> Unit = {},
+    onOpenContributors: (GhRepo) -> Unit = {},
     onBack: () -> Unit
 ) {
     val repo by viewModel.currentRepo.collectAsState()
+    val watching by viewModel.watching.collectAsState()
     val branches by viewModel.branches.collectAsState()
     val branch by viewModel.currentBranch.collectAsState()
     val dir by viewModel.currentDir.collectAsState()
@@ -266,8 +270,13 @@ fun BrowserScreen(
                     // GitHub-style repo header (v1.8, repo root only):
                     // owner avatar, description, stars/forks/language
                     // — the way github.com shows a repo's about box.
-                    if (dir.isEmpty() && repo != null) {
-                        val currentRepo = repo
+                    // NOTE: repo is a delegated property (by
+                    // collectAsState), so it does NOT smart-cast after
+                    // a null check — use ?.let so currentRepo is a
+                    // non-null GhRepo inside (v1.9 CI fix: 11 errors
+                    // "Only safe (?.) calls are allowed on GhRepo?").
+                    if (dir.isEmpty()) {
+                        repo?.let { currentRepo ->
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -314,10 +323,44 @@ fun BrowserScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        // Repo tools (v1.10): Fork, Watch,
+                                        // Download ZIP, Contributors.
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.forkRepo(
+                                                        currentRepo.ownerLogin,
+                                                        currentRepo.name
+                                                    ) { fork ->
+                                                        if (fork != null) {
+                                                            viewModel.openRepo(fork)
+                                                        }
+                                                    }
+                                                }
+                                            ) { Text("Fork") }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.toggleWatch(
+                                                        currentRepo.ownerLogin,
+                                                        currentRepo.name
+                                                    )
+                                                }
+                                            ) { Text(if (watching) "Unwatch" else "Watch") }
+                                            OutlinedButton(
+                                                onClick = { onDownloadZip(currentRepo) }
+                                            ) { Text("Download ZIP") }
+                                            OutlinedButton(
+                                                onClick = { onOpenContributors(currentRepo) }
+                                            ) { Text("Contributors") }
+                                        }
                                     }
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
+                        }
                         }
                     }
                     items(children, key = { it.path }) { entry ->

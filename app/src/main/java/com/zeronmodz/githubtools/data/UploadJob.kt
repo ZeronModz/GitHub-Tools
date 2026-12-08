@@ -54,6 +54,31 @@ data class JobFile(
  * the per-file states: DONE files (blob sha saved) are skipped, the
  * rest are uploaded, then one tree + one commit is created.
  */
+/**
+ * How an upload is sent (v1.10). The user picks one per upload —
+ * whichever they want to use at the time — and the choice is
+ * remembered. STANDARD is the REST Git Data API (blob + tree +
+ * commit, resumable, works everywhere). DIRECT is the Contents API
+ * (one request = file + commit, fastest for a single file, single
+ * files only). FAST_PUSH is a real git push via JGit (one
+ * compressed packfile in one request, fastest for big folders, no
+ * REST rate limit). If FAST_PUSH fails the worker falls back to
+ * STANDARD automatically.
+ */
+enum class UploadMethod {
+    STANDARD, DIRECT, FAST_PUSH;
+
+    companion object {
+        fun fromName(name: String?): UploadMethod {
+            return when (name?.uppercase()) {
+                "DIRECT" -> DIRECT
+                "FAST_PUSH" -> FAST_PUSH
+                else -> STANDARD
+            }
+        }
+    }
+}
+
 data class UploadJob(
     val id: String,
     /** "single" or "bulk". */
@@ -68,6 +93,8 @@ data class UploadJob(
     val commitSha: String? = null,
     val commitUrl: String? = null,
     val error: String? = null,
+    /** UploadMethod name (STANDARD / DIRECT / FAST_PUSH). */
+    val uploadMethod: String = UploadMethod.STANDARD.name,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -99,6 +126,7 @@ data class UploadJob(
             .put("commitSha", commitSha ?: JSONObject.NULL)
             .put("commitUrl", commitUrl ?: JSONObject.NULL)
             .put("error", error ?: JSONObject.NULL)
+            .put("uploadMethod", uploadMethod)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)
     }
@@ -121,6 +149,7 @@ data class UploadJob(
                 commitSha = if (o.isNull("commitSha")) null else o.optString("commitSha"),
                 commitUrl = if (o.isNull("commitUrl")) null else o.optString("commitUrl"),
                 error = if (o.isNull("error")) null else o.optString("error"),
+                uploadMethod = o.optString("uploadMethod").ifBlank { UploadMethod.STANDARD.name },
                 createdAt = o.optLong("createdAt"),
                 updatedAt = o.optLong("updatedAt")
             )
@@ -135,7 +164,8 @@ data class UploadJob(
             branch: String,
             targetDir: String,
             commitMessage: String,
-            files: List<LocalFile>
+            files: List<LocalFile>,
+            uploadMethod: UploadMethod = UploadMethod.STANDARD
         ): UploadJob = UploadJob(
             id = id,
             kind = kind,
@@ -144,6 +174,7 @@ data class UploadJob(
             branch = branch,
             targetDir = targetDir,
             commitMessage = commitMessage,
+            uploadMethod = uploadMethod.name,
             files = files.map { file ->
                 JobFile(
                     relativePath = file.relativePath,

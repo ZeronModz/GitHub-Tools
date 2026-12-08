@@ -104,6 +104,16 @@ class SettingsStore(context: Context) {
         dataStore.edit { prefs -> prefs[KEY_FAST_UPLOADS] = enabled }
     }
 
+    /** Last upload method the user picked (v1.10) — remembered so
+        the choice sticks, but changeable on every upload. */
+    val uploadMethod: Flow<String> = dataStore.data.map { prefs ->
+        prefs[KEY_UPLOAD_METHOD] ?: UploadMethod.STANDARD.name
+    }
+
+    suspend fun setUploadMethod(method: UploadMethod) {
+        dataStore.edit { prefs -> prefs[KEY_UPLOAD_METHOD] = method.name }
+    }
+
     suspend fun setOauthClientId(clientId: String) {
         dataStore.edit { prefs -> prefs[KEY_OAUTH_CLIENT_ID] = clientId.trim() }
     }
@@ -115,6 +125,7 @@ class SettingsStore(context: Context) {
         private val KEY_CUSTOM_SEED_ARGB = longPreferencesKey("custom_seed_argb")
         private val KEY_CUSTOM_THEME_IMAGE_URI = stringPreferencesKey("custom_theme_image_uri")
         private val KEY_FAST_UPLOADS = booleanPreferencesKey("fast_uploads")
+        private val KEY_UPLOAD_METHOD = stringPreferencesKey("upload_method")
         private val KEY_OAUTH_CLIENT_ID = stringPreferencesKey("oauth_client_id")
     }
 }

@@ -1,8 +1,11 @@
 package com.zeronmodz.githubtools
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,6 +40,7 @@ import com.zeronmodz.githubtools.data.TreeEntry
 import com.zeronmodz.githubtools.data.UploadFileProgress
 import com.zeronmodz.githubtools.data.UploadFileState
 import com.zeronmodz.githubtools.data.UploadJob
+import com.zeronmodz.githubtools.data.UploadMethod
 import com.zeronmodz.githubtools.data.UploadJobStore
 import com.zeronmodz.githubtools.data.UploadWorker
 import java.util.UUID
@@ -326,6 +330,106 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 _starredError.value = e.message ?: "Could not load starred repos"
             } finally {
                 _starredLoading.value = false
+            }
+        }
+    }
+
+    // Repo tools (v1.10): Fork, Watch/Unwatch, Contributors.
+    private val _contributors = MutableStateFlow<List<GhUser>>(emptyList())
+    val contributors: StateFlow<List<GhUser>> = _contributors.asStateFlow()
+    private val _contributorsLoading = MutableStateFlow(false)
+    val contributorsLoading: StateFlow<Boolean> = _contributorsLoading.asStateFlow()
+    private val _contributorsError = MutableStateFlow<String?>(null)
+    val contributorsError: StateFlow<String?> = _contributorsError.asStateFlow()
+    private val _watching = MutableStateFlow(false)
+    val watching: StateFlow<Boolean> = _watching.asStateFlow()
+    private val _repoActionBusy = MutableStateFlow(false)
+    val repoActionBusy: StateFlow<Boolean> = _repoActionBusy.asStateFlow()
+    private val _repoActionMessage = MutableStateFlow<String?>(null)
+    val repoActionMessage: StateFlow<String?> = _repoActionMessage.asStateFlow()
+
+    fun clearRepoActionMessage() { _repoActionMessage.value = null }
+
+    fun loadContributors(owner: String, repo: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _contributorsLoading.value = true
+            _contributorsError.value = null
+            try {
+                _contributors.value = api.listContributors(owner, repo)
+            } catch (e: Exception) {
+                _contributorsError.value = e.message ?: "Could not load contributors"
+            } finally {
+                _contributorsLoading.value = false
+            }
+        }
+    }
+
+    fun refreshWatching(owner: String, repo: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _watching.value = try { api.isWatching(owner, repo) } catch (_: Exception) { false }
+        }
+    }
+
+    fun forkRepo(owner: String, repo: String, onDone: (GhRepo?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _repoActionBusy.value = true
+            try {
+                val fork = api.forkRepo(owner, repo)
+                _repoActionMessage.value = "Forked to ${fork.fullName}"
+                withContext(Dispatchers.Main) { onDone(fork) }
+            } catch (e: Exception) {
+                _repoActionMessage.value = e.message ?: "Fork failed"
+                withContext(Dispatchers.Main) { onDone(null) }
+            } finally {
+                _repoActionBusy.value = false
+            }
+        }
+    }
+
+    fun toggleWatch(owner: String, repo: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _repoActionBusy.value = true
+            try {
+                if (_watching.value) {
+                    api.unwatchRepo(owner, repo)
+                    _watching.value = false
+                    _repoActionMessage.value = "Stopped watching $repo"
+                } else {
+                    api.watchRepo(owner, repo)
+                    _watching.value = true
+                    _repoActionMessage.value = "Watching $repo"
+                }
+            } catch (e: Exception) {
+                _repoActionMessage.value = e.message ?: "Could not change watch state"
+            } finally {
+                _repoActionBusy.value = false
+            }
+        }
+    }
+
+    /** Downloads the repo as a ZIP into the Downloads folder (v1.10). */
+    fun downloadRepoZip(owner: String, repo: String, branch: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _repoActionBusy.value = true
+            try {
+                val bytes = api.downloadRepoZip(owner, repo, branch)
+                val app = getApplication<Application>()
+                val fileName = "$repo-$branch.zip"
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = app.contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                ) ?: throw IllegalStateException("Could not create $fileName in Downloads")
+                app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("Could not write $fileName")
+                _repoActionMessage.value = "Saved $fileName to Downloads"
+            } catch (e: Exception) {
+                _repoActionMessage.value = e.message ?: "Download failed"
+            } finally {
+                _repoActionBusy.value = false
             }
         }
     }
@@ -906,6 +1010,7 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         _currentBranch.value = repo.defaultBranch
         _branches.value = listOf(repo.defaultBranch)
         loadTree()
+        refreshWatching(repo.ownerLogin, repo.name)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 _branches.value = api.listBranches(repo.ownerLogin, repo.name)
@@ -1146,6 +1251,25 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     // ------------------------------------------------------------------
     private val _uploadState = MutableStateFlow<UploadState>(UploadState.Idle)
     val uploadState: StateFlow<UploadState> = _uploadState.asStateFlow()
+
+    /** Upload method the user picked (v1.10) — Standard / Direct /
+        Fast push. Loaded from SettingsStore (remembered choice) and
+        changeable on every upload from the Upload screen. */
+    private val _uploadMethod = MutableStateFlow(UploadMethod.STANDARD)
+    val uploadMethod: StateFlow<UploadMethod> = _uploadMethod.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            settingsStore.uploadMethod.collect { name ->
+                _uploadMethod.value = UploadMethod.fromName(name)
+            }
+        }
+    }
+
+    fun setUploadMethod(method: UploadMethod) {
+        _uploadMethod.value = method
+        viewModelScope.launch { settingsStore.setUploadMethod(method) }
+    }
     private val _bulkFiles = MutableStateFlow<List<LocalFile>>(emptyList())
     val bulkFiles: StateFlow<List<LocalFile>> = _bulkFiles.asStateFlow()
     private val _bulkProgress = MutableStateFlow<Map<String, UploadFileProgress>>(emptyMap())
@@ -1167,6 +1291,13 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     /** Single file, as a one-file background job: the same resumable
         path as bulk uploads, so it also survives the app closing. */
     fun uploadSingleFile(uri: Uri, fileName: String, targetDir: String, onDone: (String?) -> Unit) {
+        uploadSingleFile(uri, fileName, targetDir, _uploadMethod.value, onDone)
+    }
+
+    fun uploadSingleFile(
+        uri: Uri, fileName: String, targetDir: String,
+        method: UploadMethod, onDone: (String?) -> Unit
+    ) {
         val repo = _currentRepo.value ?: return
         val app = getApplication<Application>()
         // Keep the read permission so the background worker can still
@@ -1198,6 +1329,7 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
             branch = _currentBranch.value,
             targetDir = "",
             commitMessage = "Upload $fileName via GitHub Tools",
+            uploadMethod = method,
             files = listOf(
                 LocalFile(
                     relativePath = targetPath,
@@ -1254,6 +1386,10 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         WorkManager. The upload runs in the background from here —
         the screen only watches the job's progress. */
     fun startBulkUpload(targetDir: String) {
+        startBulkUpload(targetDir, _uploadMethod.value)
+    }
+
+    fun startBulkUpload(targetDir: String, method: UploadMethod) {
         val repo = _currentRepo.value ?: return
         val files = _bulkFiles.value
         if (files.isEmpty()) return
@@ -1265,6 +1401,7 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
             branch = _currentBranch.value,
             targetDir = targetDir,
             commitMessage = "Upload $bulkRootName (${files.size} files) via GitHub Tools",
+            uploadMethod = method,
             files = files
         )
         jobStore.save(job)

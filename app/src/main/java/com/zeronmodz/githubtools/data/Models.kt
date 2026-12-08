@@ -7,7 +7,9 @@ data class GhUser(
     val avatarUrl: String?,
     val publicRepos: Int,
     val followers: Int,
-    val following: Int
+    val following: Int,
+    /** Commits to a repo (only set when listed as a contributor). */
+    val contributions: Int = 0
 )
 
 /** A repository, from GET /user/repos. */

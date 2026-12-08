@@ -15,6 +15,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.zeronmodz.githubtools.MainActivity
+import kotlinx.coroutines.flow.first
 
 /**
  * Background upload worker (WorkManager).
@@ -194,7 +195,7 @@ class UploadWorker(
                 .toMap()
 
             val fastUploads = try {
-                kotlinx.coroutines.flow.first(SettingsStore(applicationContext).fastUploads)
+                SettingsStore(applicationContext).fastUploads.first()
             } catch (_: Exception) {
                 true
             }

@@ -446,7 +446,6 @@ fun buildSoraScheme(colors: ColorScheme, isDark: Boolean): EditorColorScheme {
         scheme.setColor(EditorColorScheme.IDENTIFIER_NAME, c(colors.onSurface))
         scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, c(colors.onSurface))
         scheme.setColor(EditorColorScheme.FUNCTION_NAME, c(colors.secondary))
-        scheme.setColor(EditorColorScheme.TYPE_NAME, c(colors.tertiary))
         scheme.setColor(EditorColorScheme.ANNOTATION, c(colors.secondary))
         scheme.setColor(EditorColorScheme.ATTRIBUTE_NAME, c(colors.secondary))
         scheme.setColor(EditorColorScheme.ATTRIBUTE_VALUE, c(colors.tertiary))

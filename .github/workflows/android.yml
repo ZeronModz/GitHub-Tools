@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Release APK
 
 on:
   push:
@@ -25,30 +25,46 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android API 37.1 platform if needed
+      - name: Install Android API 37 platform if needed
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" || true
           if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" || true
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" || true
           fi
 
       - name: Restore gradle-wrapper.jar if missing
+        # gradle-wrapper.jar is a binary; if a push ever drops it,
+        # fetch the official wrapper jar for the pinned Gradle version.
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            curl -fsSL -o gradle/wrapper/gradle-wrapper.jar "https://raw.githubusercontent.com/gradle/gradle/v9.5.0/gradle/wrapper/gradle-wrapper.jar"
+            curl -fsSL -o gradle/wrapper/gradle-wrapper.jar \
+              "https://raw.githubusercontent.com/gradle/gradle/v9.5.0/gradle/wrapper/gradle-wrapper.jar"
           fi
           ls -l gradle/wrapper/gradle-wrapper.jar
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Decrypt release keystore
+        env:
+          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
+        run: |
+          base64 -d app/release.keystore.enc.b64 > /tmp/release.keystore.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/release.keystore.enc -out app/release.keystore -pass "pass:$KEYSTORE_PASSPHRASE"
+          rm -f /tmp/release.keystore.enc
+          ls -l app/release.keystore
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GitHubTools-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: GitHubTools-release-apk
+          path: app/build/outputs/apk/release/app-release.apk

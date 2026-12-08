@@ -203,7 +203,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 item { Spacer(modifier = Modifier.height(12.dp)) }
                 item {
                     Text(
-                        "Small files (≤ 1 MB) upload through the Contents API. Larger files use the blob/commit path — same result, one commit.",
+                        "Files upload in the background (one commit for the whole folder). Big folders may pause briefly when GitHub rate-limits uploads — the app waits and continues automatically, so do not cancel it.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

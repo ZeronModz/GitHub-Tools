@@ -57,22 +57,81 @@ class GitHubApi(private val tokenProvider: () -> String?) {
 
     /** Runs a request and returns the response body as a JSONObject. */
     @Throws(IOException::class, ApiException::class)
+    /**
+     * Execute a JSON request, retrying GitHub's secondary rate
+     * limit (403) and Too Many Requests (429) with backoff.
+     *
+     * Why (v1.9): uploading a big folder creates one blob per
+     * file — 1109 files = 1109 POSTs in a few minutes. GitHub
+     * answers that velocity with "403: You have exceeded a
+     * secondary rate limit". The old code threw immediately, so
+     * the file was marked FAILED and a big upload ended with
+     * hundreds of failed files. Now a 403/429 waits (GitHub's
+     * Retry-After header when present, else exponential backoff
+     * with jitter so parallel retries do not all hit at once)
+     * and re-sends the same request, up to 5 times. A 403/429
+     * is a REJECTION — the request never took effect — so
+     * re-sending it cannot create a duplicate.
+     */
     private fun callJson(request: Request): JSONObject {
-        client.newCall(request).execute().use { response ->
+        var attempt = 0
+        var backoffMs = 5000L
+        while (true) {
+            val response = client.newCall(request).execute()
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiException(response.code, body)
-            return if (body.isBlank()) JSONObject() else JSONObject(body)
+            val code = response.code
+            val retryAfterMs = response.header("Retry-After")?.toLongOrNull()?.times(1000)
+            response.close()
+            if (code in 200..299) {
+                return if (body.isBlank()) JSONObject() else JSONObject(body)
+            }
+            val isRateLimit = code == 403 || code == 429
+            if (isRateLimit && attempt < 5) {
+                val waitMs = retryAfterMs ?: (backoffMs + (0..2000L).random())
+                onRateLimitRetry?.invoke((waitMs / 1000).toInt().coerceAtLeast(1))
+                Thread.sleep(waitMs)
+                backoffMs = minOf(backoffMs * 2, 60000L)
+                attempt++
+                continue
+            }
+            throw ApiException(code, body, retryAfterMs?.div(1000)?.toInt())
         }
     }
 
     @Throws(IOException::class, ApiException::class)
     private fun callJsonArray(request: Request): JSONArray {
-        client.newCall(request).execute().use { response ->
+        var attempt = 0
+        var backoffMs = 5000L
+        while (true) {
+            val response = client.newCall(request).execute()
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiException(response.code, body)
-            return if (body.isBlank()) JSONArray() else JSONArray(body)
+            val code = response.code
+            val retryAfterMs = response.header("Retry-After")?.toLongOrNull()?.times(1000)
+            response.close()
+            if (code in 200..299) {
+                return if (body.isBlank()) JSONArray() else JSONArray(body)
+            }
+            val isRateLimit = code == 403 || code == 429
+            if (isRateLimit && attempt < 5) {
+                val waitMs = retryAfterMs ?: (backoffMs + (0..2000L).random())
+                onRateLimitRetry?.invoke((waitMs / 1000).toInt().coerceAtLeast(1))
+                Thread.sleep(waitMs)
+                backoffMs = minOf(backoffMs * 2, 60000L)
+                attempt++
+                continue
+            }
+            throw ApiException(code, body, retryAfterMs?.div(1000)?.toInt())
         }
     }
+
+    /**
+     * Called (on a background thread) whenever a request is
+     * rate-limited and will be retried, with the wait in seconds.
+     * The upload worker sets this to show "GitHub is limiting
+     * uploads — waiting, continuing automatically" instead of
+     * a scary failure. Null by default (no listener).
+     */
+    var onRateLimitRetry: ((waitSeconds: Int) -> Unit)? = null
 
     private fun get(path: String): JSONObject =
         callJson(authed("https://api.github.com$path").get().build())
@@ -907,7 +966,7 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     // ------------------------------------------------------------------
 
     /** A non-2xx GitHub response, with a human-readable message. */
-    class ApiException(val code: Int, rawBody: String) : IOException(messageOf(code, rawBody)) {
+    class ApiException(val code: Int, rawBody: String, val retryAfterSeconds: Int? = null) : IOException(messageOf(code, rawBody)) {
         companion object {
             fun messageOf(code: Int, rawBody: String): String {
                 val detail = try {

@@ -33,9 +33,19 @@ object BulkUploader {
     /** Parallel blob uploads. 8 is the sweet spot: faster than
         serial, still polite to GitHub's secondary rate limits.
         (v1.1–v1.3 used 5; the "Fast uploads" setting picks 8.) */
-    const val MAX_PARALLEL_BLOBS = 8
+    /**
+     * Upload blobs in parallel. 4 at a time in "fast" mode (v1.9:
+     * was 8 — 8 concurrent blob POSTs is fast enough to trip
+     * GitHub's secondary rate limit on a big folder, which turned
+     * the whole upload into failures; 4 is still fast but much
+     * less likely to be throttled, and the retry in callJson
+     * absorbs the occasional 403). The Git Data API has no bulk
+     * blob endpoint — one POST per file is unavoidable — so the
+     * speed limit is GitHub's, not the app's.
+     */
+    const val MAX_PARALLEL_BLOBS = 4
     /** Balanced (default) parallelism, for slow/flaky networks. */
-    const val BALANCED_PARALLEL_BLOBS = 5
+    const val BALANCED_PARALLEL_BLOBS = 2
 
     /** A single file over 100 MB cannot be a blob — GitHub rejects it. */
     const val MAX_BLOB_BYTES: Long = 100L * 1024L * 1024L

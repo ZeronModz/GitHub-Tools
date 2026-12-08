@@ -50,6 +50,15 @@ class UploadWorker(
     @Volatile
     private var lastProgressSave = 0L
 
+    /**
+     * Shown in the progress notification while GitHub is
+     * rate-limiting the upload (v1.9). Set by the api's
+     * onRateLimitRetry callback; cleared on the next progress
+     * update, so it only shows while actually waiting.
+     */
+    @Volatile
+    private var rateLimitNote: String? = null
+
     private fun notificationId(jobId: String) = jobId.hashCode()
 
     private fun notificationManager(): NotificationManager =
@@ -90,9 +99,11 @@ class UploadWorker(
             .setContentText(
                 if (totalBytes > 0) {
                     "${formatBytes(sentBytes)} of ${formatBytes(totalBytes)} · $done of $total files" +
-                        if (current.isNotEmpty()) " · $current" else ""
+                        if (current.isNotEmpty()) " · $current" else "" +
+                        (rateLimitNote?.let { " · $it" } ?: "")
                 } else {
-                    "$done of $total files" + if (current.isNotEmpty()) " · $current" else ""
+                    "$done of $total files" + if (current.isNotEmpty()) " · $current" else "" +
+                        (rateLimitNote?.let { " · $it" } ?: "")
                 }
             )
             .setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -176,6 +187,14 @@ class UploadWorker(
         try {
             val tokenStore = TokenStore(applicationContext)
             val api = GitHubApi { tokenStore.token }
+            // Rate-limit notice (v1.9): when GitHub throttles the
+            // upload, the api waits and retries automatically; show
+            // that in the notification so it does not look stuck.
+            api.onRateLimitRetry = { seconds ->
+                rateLimitNote = "GitHub limit — waiting ${seconds}s, continuing"
+                val current = store.get(jobId)
+                if (current != null) postProgressNotification(current)
+            }
             job = job.copy(state = JobState.RUNNING, error = null)
             store.save(job)
 
@@ -213,6 +232,8 @@ class UploadWorker(
                 },
                 onFileBytes = { path, bytesWritten, _ ->
                     if (isStopped) return@uploadBlobs
+                    // Progress resumed — the rate-limit wait is over.
+                    rateLimitNote = null
                     // Live byte progress — but writing the whole jobs
                     // file on every chunk would thrash the disk, so
                     // persist at most twice a second.

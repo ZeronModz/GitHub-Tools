@@ -796,7 +796,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         val themeName = when {
                             dynamicColor -> "Dynamic (wallpaper)"
                             seedColor == SeedColor.CUSTOM -> "Custom"
-                            else -> seedColor.displayName
+                            else -> seedColor.label
                         }
                         Text("Current theme — $themeName", style = MaterialTheme.typography.labelMedium)
                         Spacer(modifier = Modifier.height(12.dp))

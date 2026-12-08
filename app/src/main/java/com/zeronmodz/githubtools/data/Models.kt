@@ -168,3 +168,14 @@ data class GhSecretsPublicKey(
     val keyId: String,
     val key: String
 )
+
+/** One GitHub Gist (v1.7). Files are just their names — GitHub
+    never returns a gist's content in the list call. */
+data class GhGist(
+    val id: String,
+    val description: String?,
+    val public: Boolean,
+    val files: List<String>,
+    val htmlUrl: String,
+    val createdAt: String
+)

@@ -184,6 +184,49 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         return (0 until arr.length()).map { i -> parseRepo(arr.getJSONObject(i)) }
     }
 
+    /** Repositories the user starred (v1.7). */
+    fun listStarred(): List<GhRepo> {
+        val arr = getArray("/user/starred?per_page=100&sort=updated&direction=desc")
+        return (0 until arr.length()).map { i -> parseRepo(arr.getJSONObject(i)) }
+    }
+
+    // ---------------- Gists (v1.7) ----------------
+
+    /** The user's gists (newest first). */
+    fun listGists(): List<GhGist> {
+        val arr = getArray("/gists?per_page=30")
+        return (0 until arr.length()).map { i -> parseGist(arr.getJSONObject(i)) }
+    }
+
+    private fun parseGist(o: JSONObject): GhGist {
+        val filesObj = o.optJSONObject("files") ?: JSONObject()
+        val names = mutableListOf<String>()
+        val keys = filesObj.keys()
+        while (keys.hasNext()) names.add(keys.next())
+        return GhGist(
+            id = o.optString("id"),
+            description = optNullableString(o, "description"),
+            public = o.optBoolean("public"),
+            files = names,
+            htmlUrl = o.optString("html_url"),
+            createdAt = o.optString("created_at")
+        )
+    }
+
+    /** Create a gist with a single file. Returns the created gist. */
+    fun createGist(description: String, filename: String, content: String, public: Boolean): GhGist {
+        val body = JSONObject()
+            .put("description", description)
+            .put("public", public)
+            .put("files", JSONObject().put(filename, JSONObject().put("content", content)))
+        return parseGist(post("/gists", body))
+    }
+
+    /** Delete a gist. */
+    fun deleteGist(id: String) {
+        deleteEmpty("/gists/$id")
+    }
+
     /** A public repo by owner/name (for browsing other people's repos). */
     @Throws(IOException::class, ApiException::class)
     fun getRepo(owner: String, name: String): GhRepo = parseRepo(get("/repos/$owner/$name"))

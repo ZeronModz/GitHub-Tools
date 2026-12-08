@@ -11,10 +11,12 @@ import com.zeronmodz.githubtools.ui.AuthScreen
 import com.zeronmodz.githubtools.ui.BrowserScreen
 import com.zeronmodz.githubtools.ui.EditorScreen
 import com.zeronmodz.githubtools.ui.FileViewerScreen
+import com.zeronmodz.githubtools.ui.GistScreen
 import com.zeronmodz.githubtools.ui.RepoHubScreen
 import com.zeronmodz.githubtools.ui.ReposScreen
 import com.zeronmodz.githubtools.ui.SearchScreen
 import com.zeronmodz.githubtools.ui.SettingsScreen
+import com.zeronmodz.githubtools.ui.StarredScreen
 import com.zeronmodz.githubtools.ui.UploadScreen
 
 /**
@@ -32,6 +34,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val HUB = "hub"
     const val SEARCH = "search"
+    const val GISTS = "gists"
+    const val STARRED = "starred"
 }
 
 @Composable
@@ -77,6 +81,8 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
                 onOpenRepo = { navController.navigate(Routes.BROWSER) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
+                onOpenGists = { navController.navigate(Routes.GISTS) },
+                onOpenStarred = { navController.navigate(Routes.STARRED) },
                 onSignOut = {
                     navController.navigate(Routes.AUTH) {
                         popUpTo(Routes.REPOS) { inclusive = true }
@@ -86,6 +92,19 @@ fun GitHubToolsApp(viewModel: GitHubViewModel) {
         }
         composable(Routes.SEARCH) {
             SearchScreen(
+                viewModel = viewModel,
+                onOpenRepo = { navController.navigate(Routes.BROWSER) },
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.GISTS) {
+            GistScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(Routes.STARRED) {
+            StarredScreen(
                 viewModel = viewModel,
                 onOpenRepo = { navController.navigate(Routes.BROWSER) },
                 onBack = { navController.popBackStack() }

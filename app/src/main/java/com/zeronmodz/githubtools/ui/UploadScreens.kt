@@ -269,7 +269,13 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
                     item { Text("Preview (first 20):", style = MaterialTheme.typography.labelMedium) }
-                    items(bulkFiles.take(20), key = { it.relativePath }) { file ->
+                    // Keys are prefixed "preview:" (v1.7 fix): the
+                    // Running list below shows the SAME files with
+                    // the same relativePath, and this whole screen
+                    // is one LazyColumn — an unprefixed key here
+                    // collided with the Running list's key and
+                    // crashed the app with "Key ... was already used".
+                    items(bulkFiles.take(20), key = { "preview:${it.relativePath}" }) { file ->
                         Text(
                             file.relativePath,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -336,7 +342,10 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         }
                         item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
-                    items(state.files, key = { it.relativePath }) { file ->
+                    // Keys are prefixed "running:" (v1.7 fix): the
+                    // bulk preview above shows the SAME files with
+                    // the same relativePath in this one LazyColumn.
+                    items(state.files, key = { "running:${it.relativePath}" }) { file ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             when (file.state) {
                                 UploadFileState.DONE -> Icon(

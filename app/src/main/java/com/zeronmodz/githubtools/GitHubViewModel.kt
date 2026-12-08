@@ -17,6 +17,7 @@ import com.zeronmodz.githubtools.data.BulkUploader
 import com.zeronmodz.githubtools.data.DeviceCode
 import com.zeronmodz.githubtools.data.FileContent
 import com.zeronmodz.githubtools.data.GhCommit
+import com.zeronmodz.githubtools.data.GhGist
 import com.zeronmodz.githubtools.data.GhIssue
 import com.zeronmodz.githubtools.data.GhPull
 import com.zeronmodz.githubtools.data.GhRelease
@@ -252,6 +253,80 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    // Gists + Starred repos (v1.7).
+    private val _gists = MutableStateFlow<List<GhGist>>(emptyList())
+    val gists: StateFlow<List<GhGist>> = _gists.asStateFlow()
+
+    private val _gistsLoading = MutableStateFlow(false)
+    val gistsLoading: StateFlow<Boolean> = _gistsLoading.asStateFlow()
+
+    private val _gistsError = MutableStateFlow<String?>(null)
+    val gistsError: StateFlow<String?> = _gistsError.asStateFlow()
+
+    private val _starred = MutableStateFlow<List<GhRepo>>(emptyList())
+    val starred: StateFlow<List<GhRepo>> = _starred.asStateFlow()
+
+    private val _starredLoading = MutableStateFlow(false)
+    val starredLoading: StateFlow<Boolean> = _starredLoading.asStateFlow()
+
+    private val _starredError = MutableStateFlow<String?>(null)
+    val starredError: StateFlow<String?> = _starredError.asStateFlow()
+
+    /** Load the user's gists. */
+    fun loadGists() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _gistsLoading.value = true
+            _gistsError.value = null
+            try {
+                _gists.value = api.listGists()
+            } catch (e: Exception) {
+                _gistsError.value = e.message ?: "Could not load gists"
+            } finally {
+                _gistsLoading.value = false
+            }
+        }
+    }
+
+    /** Create a gist, then refresh the list. */
+    fun createGist(description: String, filename: String, content: String, public: Boolean, onDone: (String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.createGist(description, filename, content, public)
+                loadGists()
+                withContext(Dispatchers.Main) { onDone(null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(e.message ?: "Could not create gist") }
+            }
+        }
+    }
+
+    /** Delete a gist, then refresh the list. */
+    fun deleteGist(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.deleteGist(id)
+                loadGists()
+            } catch (e: Exception) {
+                _gistsError.value = e.message ?: "Could not delete gist"
+            }
+        }
+    }
+
+    /** Load the repositories the user starred. */
+    fun loadStarred() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _starredLoading.value = true
+            _starredError.value = null
+            try {
+                _starred.value = api.listStarred()
+            } catch (e: Exception) {
+                _starredError.value = e.message ?: "Could not load starred repos"
+            } finally {
+                _starredLoading.value = false
+            }
+        }
+    }
 
     // GitHub Actions (v1.6): workflow runs + secrets, as hub tabs.
     private val _workflowRuns = MutableStateFlow<List<GhWorkflowRun>>(emptyList())

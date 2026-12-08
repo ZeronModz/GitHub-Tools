@@ -341,6 +341,8 @@ fun ReposScreen(
     onOpenRepo: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
+    onOpenGists: () -> Unit = {},
+    onOpenStarred: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val authState by viewModel.authState.collectAsState()
@@ -446,6 +448,12 @@ fun ReposScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            // Quick tools (v1.7): Gists + Starred, one tap away.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenGists) { Text("Gists") }
+                OutlinedButton(onClick = onOpenStarred) { Text("Starred") }
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             val errorMessage = error
@@ -1103,7 +1111,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            "GitHub Tools 1.6 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                            "GitHub Tools 1.7 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

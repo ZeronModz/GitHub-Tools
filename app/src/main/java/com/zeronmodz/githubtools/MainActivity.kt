@@ -21,9 +21,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CrashReporter.install(this)
-        SoraSetup.init(this)
-        viewModel.checkSavedToken()
+        // Never let a startup helper kill the launch: v1.1 called
+        // SoraSetup.init() on the main thread and the app closed itself
+        // right after opening ("auto back"). Init now runs in the
+        // background — the editor falls back to plain text until it
+        // finishes — and every startup step is guarded.
+        try { CrashReporter.install(this) } catch (_: Throwable) { }
+        Thread { SoraSetup.init(applicationContext) }.start()
+        try { viewModel.checkSavedToken() } catch (_: Throwable) { }
         setContent {
             val themeMode by viewModel.settingsStore.themeMode
                 .collectAsState(initial = ThemeMode.SYSTEM)

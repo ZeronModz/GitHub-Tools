@@ -48,63 +48,65 @@ object SoraSetup {
             GrammarRegistry.getInstance().loadGrammars(languages {
                 language("kotlin") {
                     grammar = "textmate/kotlin/syntaxes/kotlin.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.kotlin"
                 }
                 language("java") {
                     grammar = "textmate/java/syntaxes/java.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.java"
                 }
                 language("javascript") {
                     grammar = "textmate/javascript/syntaxes/JavaScript.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.js"
                 }
                 language("typescript") {
                     grammar = "textmate/typescript/syntaxes/TypeScript.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.ts"
                 }
                 language("html") {
                     grammar = "textmate/html/syntaxes/html.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "text.html.basic"
                 }
                 language("css") {
                     grammar = "textmate/css/syntaxes/css.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.css"
                 }
                 language("xml") {
                     grammar = "textmate/xml/syntaxes/xml.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "text.xml"
                 }
                 language("json") {
                     grammar = "textmate/json/syntaxes/JSON.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.json"
                 }
                 language("python") {
                     grammar = "textmate/python/syntaxes/MagicPython.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.python"
                 }
                 language("markdown") {
                     grammar = "textmate/markdown/syntaxes/markdown.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "text.html.markdown"
                 }
                 language("shell") {
                     grammar = "textmate/shell/syntaxes/shell-unix-bash.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.shell"
                 }
                 language("c") {
                     grammar = "textmate/c/syntaxes/c.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.c"
                 }
                 language("cpp") {
                     grammar = "textmate/cpp/syntaxes/cpp.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.cpp"
                 }
                 language("yaml") {
                     grammar = "textmate/yaml/syntaxes/yaml.tmLanguage.json"
-                    defaultScopeName()
+                    scopeName = "source.yaml"
                 }
             })
             textMateReady = true
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            // Never let sora init kill the launch (v1.1 did): fall back
+            // to JavaLanguage / plain text.
             textMateReady = false
         }
     }

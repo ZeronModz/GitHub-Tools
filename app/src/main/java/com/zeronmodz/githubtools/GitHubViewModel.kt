@@ -85,7 +85,8 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         // without the user having to reload.
         viewModelScope.launch {
             jobStore.jobs.collect { jobs ->
-                val repo = _currentRepo.value ?: return@collect
+                try {
+                    val repo = _currentRepo.value ?: return@collect
                 val latest = jobs
                     .filter { it.owner == repo.ownerLogin && it.repo == repo.name }
                     .maxByOrNull { it.updatedAt } ?: return@collect
@@ -116,6 +117,9 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                     JobState.CANCELLED -> {
                         _uploadState.value = UploadState.Idle
                     }
+                }
+                } catch (_: Throwable) {
+                    // A bad persisted job must never kill the collector.
                 }
             }
         }

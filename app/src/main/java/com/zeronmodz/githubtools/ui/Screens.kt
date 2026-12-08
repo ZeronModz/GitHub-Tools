@@ -904,7 +904,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("GitHub Tools 1.1 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                    Text("GitHub Tools 1.2 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

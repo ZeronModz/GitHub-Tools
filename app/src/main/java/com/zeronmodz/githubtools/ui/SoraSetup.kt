@@ -44,7 +44,11 @@ object SoraSetup {
         language if they opened before init finished (v1.2 opened
         files in the first seconds with only the fallback). */
     private val _readyFlow = MutableStateFlow(false)
-    val readyFlow: StateFlow<Boolean> = _readyFlow.asStateFlow()
+    // Read-only view of _readyFlow. (asStateFlow() did not resolve
+    // in this build's coroutines setup, so expose it directly —
+    // a MutableStateFlow IS a StateFlow.)
+    val readyFlow: StateFlow<Boolean>
+        get() = _readyFlow
 
     /** (language name, asset path, verified root scope). Grammars
         are vendored from VS Code core (microsoft/vscode, MIT) and

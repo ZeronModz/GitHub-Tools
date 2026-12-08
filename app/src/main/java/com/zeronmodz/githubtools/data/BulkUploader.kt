@@ -18,8 +18,8 @@ import org.json.JSONObject
  *     is skipped (it is not part of the project). Empty folders get
  *     a generated `.gitkeep` so their structure survives on GitHub.
  *  2. Create one blob per file, up to [MAX_PARALLEL_BLOBS] at a
- *     time. This parallelism — not Shizuku, not anything else — is
- *     what makes the upload fast, together with OkHttp pooling.
+ *     time. This parallelism is what makes the upload fast, together
+ *     with OkHttp pooling.
  *  3. Create ONE tree from all the blobs (chunked at 100 entries
  *     with base_tree chaining when the folder is huge), ONE commit
  *     on top of the branch head, and move the branch ref to it.
@@ -30,9 +30,12 @@ import org.json.JSONObject
  */
 object BulkUploader {
 
-    /** Parallel blob uploads. 5 is the sweet spot: faster than serial,
-        still polite to GitHub's secondary rate limits. */
-    private const val MAX_PARALLEL_BLOBS = 5
+    /** Parallel blob uploads. 8 is the sweet spot: faster than
+        serial, still polite to GitHub's secondary rate limits.
+        (v1.1–v1.3 used 5; the "Fast uploads" setting picks 8.) */
+    const val MAX_PARALLEL_BLOBS = 8
+    /** Balanced (default) parallelism, for slow/flaky networks. */
+    const val BALANCED_PARALLEL_BLOBS = 5
 
     /** A single file over 100 MB cannot be a blob — GitHub rejects it. */
     const val MAX_BLOB_BYTES: Long = 100L * 1024L * 1024L
@@ -112,12 +115,14 @@ object BulkUploader {
 
     /**
      * Uploads blobs for [files] that have no entry in [existingShas],
-     * up to [MAX_PARALLEL_BLOBS] at a time. [onFileState] is called
-     * for every file as it starts/finishes/fails — the sha is passed
-     * on DONE so the caller can persist it immediately (that is what
+     * up to [maxParallel] at a time. [onFileState] is called for
+     * every file as it starts/finishes/fails — the sha is passed on
+     * DONE so the caller can persist it immediately (that is what
      * makes a killed upload resume without re-uploading files).
-     * Returns the full sha map (existing + newly uploaded) and the
-     * failed paths.
+     * [onFileBytes] reports live byte progress per file
+     * (bytesWritten, fileSize) so the UI progress bar actually
+     * moves while a big file is still sending. Returns the full
+     * sha map (existing + newly uploaded) and the failed paths.
      */
     suspend fun uploadBlobs(
         api: GitHubApi,
@@ -126,7 +131,9 @@ object BulkUploader {
         repo: String,
         files: List<LocalFile>,
         existingShas: Map<String, String>,
-        onFileState: (relativePath: String, state: UploadFileState, error: String?, sha: String?) -> Unit
+        onFileState: (relativePath: String, state: UploadFileState, error: String?, sha: String?) -> Unit,
+        maxParallel: Int = MAX_PARALLEL_BLOBS,
+        onFileBytes: (relativePath: String, bytesWritten: Long, fileSize: Long) -> Unit = { _, _, _ -> }
     ): Pair<Map<String, String>, List<String>> {
         val tooBig = files.filter { it.size > MAX_BLOB_BYTES }
         if (tooBig.isNotEmpty()) {
@@ -137,7 +144,7 @@ object BulkUploader {
         }
         val blobShas = existingShas.toMutableMap()
         val failed = mutableListOf<String>()
-        val semaphore = Semaphore(MAX_PARALLEL_BLOBS)
+        val semaphore = Semaphore(maxParallel)
         coroutineScope {
             val jobs = files
                 .filter { it.relativePath !in existingShas }
@@ -147,8 +154,19 @@ object BulkUploader {
                             onFileState(file.relativePath, UploadFileState.UPLOADING, null, null)
                             try {
                                 val bytes = readBytes(context, file)
-                                val sha = api.createBlob(owner, repo, bytes)
+                                val sha = api.createBlob(owner, repo, bytes) { written, total ->
+                                    // The request body is Base64 JSON
+                                    // (~4/3 of the file); map the
+                                    // fraction onto the file's own size.
+                                    val mapped = if (total > 0) {
+                                        (written * file.size / total).coerceAtMost(file.size)
+                                    } else {
+                                        0L
+                                    }
+                                    onFileBytes(file.relativePath, mapped, file.size)
+                                }
                                 synchronized(blobShas) { blobShas[file.relativePath] = sha }
+                                onFileBytes(file.relativePath, file.size, file.size)
                                 onFileState(file.relativePath, UploadFileState.DONE, null, sha)
                             } catch (e: Exception) {
                                 synchronized(failed) { failed.add(file.relativePath) }

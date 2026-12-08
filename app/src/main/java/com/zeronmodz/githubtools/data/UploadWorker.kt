@@ -43,7 +43,11 @@ class UploadWorker(
         private const val MAX_ATTEMPTS = 3
     }
 
-    private val store = UploadJobStore(applicationContext)
+    private val store = UploadJobStore.getInstance(applicationContext)
+
+    /** Last time a byte-progress save was persisted (throttle). */
+    @Volatile
+    private var lastProgressSave = 0L
 
     private fun notificationId(jobId: String) = jobId.hashCode()
 
@@ -70,6 +74,8 @@ class UploadWorker(
         ensureChannel()
         val done = job.doneCount
         val total = job.files.size
+        val totalBytes = job.totalBytes
+        val sentBytes = job.uploadedBytes
         val current = job.files.firstOrNull { it.state == UploadFileState.UPLOADING }
             ?.relativePath ?: ""
         val openApp = PendingIntent.getActivity(
@@ -78,14 +84,34 @@ class UploadWorker(
             Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setContentTitle("Uploading to ${job.repo}")
-            .setContentText("$done of $total files" + if (current.isNotEmpty()) " · $current" else "")
+            .setContentText(
+                if (totalBytes > 0) {
+                    "${formatBytes(sentBytes)} of ${formatBytes(totalBytes)} · $done of $total files" +
+                        if (current.isNotEmpty()) " · $current" else ""
+                } else {
+                    "$done of $total files" + if (current.isNotEmpty()) " · $current" else ""
+                }
+            )
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentIntent(openApp)
-            .setProgress(total, done, false)
             .setOngoing(true)
-            .build()
+        if (totalBytes > 0) {
+            builder.setProgress(100, ((sentBytes * 100) / totalBytes).toInt().coerceIn(0, 100), false)
+        } else {
+            builder.setProgress(total, done, false)
+        }
+        return builder.build()
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024) return "%.1f KB".format(kb)
+        val mb = kb / 1024.0
+        if (mb < 1024) return "%.1f MB".format(mb)
+        return "%.2f GB".format(mb / 1024.0)
     }
 
     /** Posts the progress notification (same id as the foreground one,
@@ -167,6 +193,11 @@ class UploadWorker(
                 .mapNotNull { f -> f.blobSha?.let { f.relativePath to it } }
                 .toMap()
 
+            val fastUploads = try {
+                kotlinx.coroutines.flow.first(SettingsStore(applicationContext).fastUploads)
+            } catch (_: Exception) {
+                true
+            }
             val (blobShas, _) = BulkUploader.uploadBlobs(
                 api = api,
                 context = applicationContext,
@@ -174,6 +205,26 @@ class UploadWorker(
                 repo = job.repo,
                 files = files,
                 existingShas = existingShas,
+                maxParallel = if (fastUploads) {
+                    BulkUploader.MAX_PARALLEL_BLOBS
+                } else {
+                    BulkUploader.BALANCED_PARALLEL_BLOBS
+                },
+                onFileBytes = { path, bytesWritten, _ ->
+                    if (isStopped) return@uploadBlobs
+                    // Live byte progress — but writing the whole jobs
+                    // file on every chunk would thrash the disk, so
+                    // persist at most twice a second.
+                    val now = System.currentTimeMillis()
+                    if (now - lastProgressSave < 500) return@uploadBlobs
+                    lastProgressSave = now
+                    val current = store.get(jobId) ?: return@uploadBlobs
+                    val updatedFiles = current.files.map { f ->
+                        if (f.relativePath == path) f.copy(uploadedBytes = bytesWritten) else f
+                    }
+                    store.save(current.copy(files = updatedFiles))
+                    postProgressNotification(current.copy(files = updatedFiles))
+                },
                 onFileState = { path, state, error, sha ->
                     if (isStopped) return@uploadBlobs
                     // Persist EVERY file's state + sha the moment it

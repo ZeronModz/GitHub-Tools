@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -36,10 +37,20 @@ class MainActivity : ComponentActivity() {
                 .collectAsState(initial = true)
             val seedColor by viewModel.settingsStore.seedColor
                 .collectAsState(initial = SeedColor.GREEN)
+            val customSeedArgb by viewModel.settingsStore.customSeedArgb
+                .collectAsState(initial = SeedColor.PURPLE.argb)
+            // Keep the editor's TextMate theme in step with the app
+            // theme: the token colours are generated from the same
+            // seed (dynamic theme JSON — see SoraSetup.reloadTheme).
+            val activeSeed = if (seedColor == SeedColor.CUSTOM) customSeedArgb else seedColor.argb
+            LaunchedEffect(activeSeed) {
+                Thread { SoraSetup.reloadTheme(activeSeed) }.start()
+            }
             GitHubToolsTheme(
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
-                seedColor = seedColor
+                seedColor = seedColor,
+                customSeedArgb = customSeedArgb
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     GitHubToolsApp(viewModel = viewModel)

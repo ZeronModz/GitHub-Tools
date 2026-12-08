@@ -12,8 +12,8 @@ android {
         applicationId = "com.zeronmodz.githubtools"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     buildFeatures {
@@ -81,12 +81,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
-    // OPTIONAL: Shizuku, only for direct folder reads when the user
-    // grants it. The app works fully without Shizuku (SAF). Shizuku
-    // does NOT speed up network uploads — see ShizukuHelper.kt.
-    // api = client calls, provider = manifest ContentProvider.
-    implementation(libs.shizuku.api)
-    implementation(libs.shizuku.provider)
     // Video/audio preview: Media3 ExoPlayer + PlayerView UI.
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)

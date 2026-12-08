@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,11 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     var singleUri by remember { mutableStateOf<Uri?>(null) }
     var singleName by remember { mutableStateOf("") }
     var singleError by remember { mutableStateOf<String?>(null) }
+
+    // Pick up any job state written while the app was dead (a job
+    // may have finished in the background — show it, don't stay
+    // stuck on the old loading state).
+    LaunchedEffect(Unit) { viewModel.refreshUploadJobs() }
 
     // Android 13+ needs this for upload notifications. The foreground
     // notification still shows without it; this only asks once.
@@ -217,7 +223,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 Text(
                     "The folder's exact structure — every subfolder, every file name — is recreated in the repo in ONE commit. " +
                         "Empty folders get a .gitkeep so they survive. .git is skipped. " +
-                        "Speed comes from 5 parallel blob uploads, not from Shizuku. " +
+                        "Speed comes from parallel blob uploads (up to 8 at once). " +
                         "Uploads run in the background — you can leave the app, and if an upload stops it resumes from where it left off.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -272,6 +278,33 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         style = MaterialTheme.typography.titleSmall
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    // Live byte progress (v1.4): the bar moves while a
+                    // big file is still sending, instead of sitting at
+                    // 0% until the file finishes.
+                    if (state.totalBytes > 0) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (state.uploadedBytes.toFloat() / state.totalBytes).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "${formatSize(state.uploadedBytes)} of ${formatSize(state.totalBytes)}" +
+                                (state.etaSeconds?.let { " · ${formatEta(it)} left" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    if (state.folders.isNotEmpty()) {
+                        Text(
+                            "Folders: ${state.folders.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
                         items(state.files, key = { it.relativePath }) { file ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -298,6 +331,13 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                                 Column {
                                     Text(file.relativePath, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall)
+                                    if (file.state == UploadFileState.UPLOADING && file.size > 0) {
+                                        Text(
+                                            "${formatSize(file.uploadedBytes)} of ${formatSize(file.size)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     if (file.error != null) {
                                         Text(file.error, style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.error)
@@ -310,14 +350,30 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 is UploadState.Done -> {
                     Text(state.message, color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.bodyMedium)
-                    if (state.commitUrl != null) {
+                    if (state.folders.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "Folders created: ${state.folders.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.commitUrl)))
+                            viewModel.openUploadedFolder(state.targetDir)
+                            onBack()
                         }) {
-                            Icon(Icons.Filled.OpenInNew, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("View commit on GitHub")
+                            Text("Open folder")
+                        }
+                        if (state.commitUrl != null) {
+                            OutlinedButton(onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.commitUrl)))
+                            }) {
+                                Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("View commit")
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -357,6 +413,14 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     }
 }
 
+/** "About 1 min 20 sec" / "45 sec" for an ETA in seconds. */
+private fun formatEta(seconds: Long): String {
+    if (seconds < 60) return "about $seconds sec"
+    val min = seconds / 60
+    val sec = seconds % 60
+    return if (sec == 0L) "about $min min" else "about $min min $sec sec"
+}
+
 @Composable
 private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
     val context = LocalContext.current
@@ -387,17 +451,30 @@ private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
             Spacer(modifier = Modifier.height(6.dp))
             LinearProgressIndicator(
                 progress = {
-                    if (job.files.isEmpty()) 0f
-                    else job.doneCount.toFloat() / job.files.size
+                    if (job.totalBytes > 0) {
+                        (job.uploadedBytes.toFloat() / job.totalBytes).coerceIn(0f, 1f)
+                    } else if (job.files.isEmpty()) {
+                        0f
+                    } else {
+                        job.doneCount.toFloat() / job.files.size
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                "${job.doneCount} done · ${job.failedCount} failed · ${job.files.size} total",
+                "${job.doneCount} done · ${job.failedCount} failed · ${job.files.size} total" +
+                    if (job.totalBytes > 0) " · ${formatSize(job.uploadedBytes)} of ${formatSize(job.totalBytes)}" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (job.foldersCreated.isNotEmpty()) {
+                Text(
+                    "Folders: ${job.foldersCreated.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (job.state == JobState.FAILED && job.error != null) {
                 Text(job.error, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)

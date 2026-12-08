@@ -4,6 +4,8 @@ import android.content.Context
 import io.github.rosemoe.sora.lang.Language
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import com.zeronmodz.githubtools.ui.theme.editorTokenPalette
+import com.zeronmodz.githubtools.ui.theme.tonalColorScheme
 import io.github.rosemoe.sora.langs.java.JavaLanguage
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
@@ -102,7 +104,30 @@ object SoraSetup {
         Triple("sql", "textmate/sql/syntaxes/sql.tmLanguage.json", "source.sql"),
         Triple("swift", "textmate/swift/syntaxes/swift.tmLanguage.json", "source.swift"),
         Triple("tsx", "textmate/tsx/syntaxes/TypeScriptReact.tmLanguage.json", "source.tsx"),
-        Triple("vb", "textmate/vb/syntaxes/asp-vb-net.tmLanguage.json", "source.asp.vb.net")
+        Triple("vb", "textmate/vb/syntaxes/asp-vb-net.tmLanguage.json", "source.asp.vb.net"),
+        // Community grammars (v1.4): scope names read from the
+        // files themselves (2026-12-08). See assets/textmate/README.md.
+        Triple("assembly", "textmate/assembly/syntaxes/asm.tmLanguage.json", "source.x86asm-intel"),
+        Triple("cmake", "textmate/cmake/syntaxes/CMake.tmLanguage.json", "source.cmake"),
+        Triple("crystal", "textmate/crystal/syntaxes/crystal.json", "source.crystal"),
+        Triple("cython", "textmate/cython/syntaxes/Cython.tmLanguage.json", "source.cython"),
+        Triple("dart", "textmate/dart/syntaxes/dart.json", "source.dart"),
+        Triple("elixir", "textmate/elixir/syntaxes/elixir.json", "source.elixir"),
+        Triple("elm", "textmate/elm/syntaxes/elm-syntax.json", "source.elm"),
+        Triple("erlang", "textmate/erlang/syntaxes/erlang.tmLanguage.json", "source.erlang"),
+        Triple("graphql", "textmate/graphql/syntaxes/graphql.json", "source.graphql"),
+        Triple("haskell", "textmate/haskell/syntaxes/Haskell.tmLanguage.json", "source.haskell"),
+        Triple("hcl", "textmate/terraform/syntaxes/hcl.tmGrammar.json", "source.hcl"),
+        Triple("nginx", "textmate/nginx/syntaxes/nginx.tmLanguage.json", "source.nginx"),
+        Triple("nim", "textmate/nim/syntaxes/nim.json", "source.nim"),
+        Triple("ocaml", "textmate/ocaml/syntaxes/ocaml.json", "source.ocaml"),
+        Triple("proto", "textmate/proto/syntaxes/proto3.tmLanguage.json", "source.proto"),
+        Triple("scala", "textmate/scala/syntaxes/Scala.tmLanguage.json", "source.scala"),
+        Triple("solidity", "textmate/solidity/syntaxes/solidity.json", "source.solidity"),
+        Triple("terraform", "textmate/terraform/syntaxes/terraform.tmGrammar.json", "source.hcl.terraform"),
+        Triple("toml", "textmate/toml/syntaxes/toml.tmLanguage.json", "source.toml"),
+        Triple("vue", "textmate/vue/syntaxes/vue.tmLanguage.json", "source.vue"),
+        Triple("zig", "textmate/zig/syntaxes/zig.tmLanguage.json", "source.zig")
     )
 
     fun init(context: Context) {
@@ -170,6 +195,93 @@ object SoraSetup {
         ThemeRegistry.getInstance()
             .setTheme(if (isDark) "material-dark" else "material-light")
     }
+
+    /** Seed the dynamic theme was last generated from (skip re-parsing). */
+    private var lastReloadSeed: Long? = null
+
+    /**
+     * Rebuild the TextMate themes from the app's seed colour and load
+     * them into the registry (replacing the static material-light /
+     * material-dark JSONs). TextMate token colours come ONLY from the
+     * theme JSON (tm4e, types >= 255) — setColor() on EditorColorScheme
+     * IDs cannot change them — so this is the mechanism that makes
+     * code colours follow the theme, including a custom wallpaper
+     * theme. The token palette gives every token type its own hue
+     * (tag, attribute-name and string are all different, like the
+     * reference editor). Safe to call repeatedly: it no-ops when the
+     * seed has not changed. Call on a background thread.
+     */
+    fun reloadTheme(seedArgb: Long) {
+        if (lastReloadSeed == seedArgb) return
+        try {
+            val registry = ThemeRegistry.getInstance()
+            for ((name, isDark) in listOf("material-light" to false, "material-dark" to true)) {
+                val json = buildThemeJson(isDark, seedArgb)
+                val stream = java.io.ByteArrayInputStream(
+                    json.toByteArray(StandardCharsets.UTF_8)
+                )
+                registry.loadTheme(
+                    ThemeModel(
+                        IThemeSource.fromInputStream(stream, "textmate/$name.json", StandardCharsets.UTF_8),
+                        name
+                    ).apply { this.isDark = isDark }
+                )
+            }
+            lastReloadSeed = seedArgb
+        } catch (_: Throwable) {
+            // Static JSON themes (loaded in init) stay in place.
+        }
+    }
+
+    /** Build a VS Code theme JSON from the seed colour: the `colors`
+        map (editor chrome) from the tonal scheme, the `tokenColors`
+        from the distinct-hue editor token palette. */
+    private fun buildThemeJson(isDark: Boolean, seedArgb: Long): String {
+        val scheme = tonalColorScheme(seedArgb, isDark)
+        val palette = editorTokenPalette(seedArgb, isDark)
+        fun hex(color: androidx.compose.ui.graphics.Color, alpha: String = ""): String {
+            val base = String.format("#%06X", 0xFFFFFF and color.toArgb())
+            return base + alpha
+        }
+        val colors = org.json.JSONObject()
+            .put("editor.background", hex(scheme.surface))
+            .put("editor.foreground", hex(scheme.onSurface))
+            .put("editor.invisibles", hex(scheme.onSurfaceVariant, "80"))
+            .put("editor.lineHighlightBackground", hex(scheme.primary, "12"))
+            .put("editor.selectionBackground", hex(scheme.primary, "40"))
+            .put("editorCursor.foreground", hex(scheme.primary))
+            .put("editorLineNumber.foreground", hex(scheme.onSurfaceVariant))
+            .put("editorLineNumber.activeForeground", hex(scheme.primary))
+        fun rule(scope: String, color: String, fontStyle: String? = null): org.json.JSONObject {
+            val settings = org.json.JSONObject().put("foreground", color)
+            if (fontStyle != null) settings.put("fontStyle", fontStyle)
+            return org.json.JSONObject().put("scope", scope).put("settings", settings)
+        }
+        val tokenColors = org.json.JSONArray()
+            .put(rule("keyword, storage, storage.type, storage.modifier, keyword.control, keyword.operator", palette.keyword))
+            .put(rule("comment, comment.line, comment.block", palette.comment, "italic"))
+            .put(rule("string, string.quoted, string.template, string.quoted.double, string.quoted.single", palette.string))
+            .put(rule("constant.numeric, constant.language, constant.character, constant.other", palette.number))
+            .put(rule("entity.name.function, support.function, meta.function-call", palette.function))
+            .put(rule("entity.name.type, entity.name.class, support.type, support.class, entity.name.namespace, entity.name.struct, entity.name.enum", palette.type))
+            .put(rule("variable, variable.parameter, variable.other, support.variable, variable.language", palette.variable))
+            .put(rule("entity.name.tag, markup.heading, entity.name.section", palette.tag))
+            .put(rule("entity.other.attribute-name, entity.other.attribute-name.html", palette.attributeName))
+            .put(rule("punctuation, punctuation.definition, punctuation.separator, punctuation.terminator", palette.punctuation))
+            .put(rule("string.regexp, string.regexp.character-class", palette.string))
+            .put(rule("markup.bold", palette.variable, "bold"))
+            .put(rule("markup.italic", palette.variable, "italic"))
+            .put(rule("markup.inserted, markup.changed", palette.string))
+            .put(rule("markup.deleted, invalid, invalid.illegal, invalid.deprecated", palette.error))
+            .put(rule("meta.preprocessor, keyword.preprocessor, entity.name.preprocessor", palette.preprocessor))
+            .put(rule("support.constant, variable.other.constant", palette.number))
+        return org.json.JSONObject()
+            .put("name", if (isDark) "material-dark" else "material-light")
+            .put("type", if (isDark) "dark" else "light")
+            .put("colors", colors)
+            .put("tokenColors", tokenColors)
+            .toString()
+    }
 }
 
 /**
@@ -187,6 +299,8 @@ fun languageForPath(path: String): Language? {
             "dockerfile" -> "source.dockerfile"
             "makefile", "gnumakefile" -> "source.makefile"
             "gemfile", "rakefile" -> "source.ruby"
+            "cmakelists.txt" -> "source.cmake"
+            "nginx.conf" -> "source.nginx"
             else -> null
         }
         val scope = scopeByName ?: when (ext) {
@@ -236,6 +350,26 @@ fun languageForPath(path: String): Language? {
             "sql" -> "source.sql"
             "swift" -> "source.swift"
             "vb", "bas" -> "source.asp.vb.net"
+            "asm", "s" -> "source.x86asm-intel"
+            "cmake" -> "source.cmake"
+            "cr", "ecr" -> "source.crystal"
+            "pyx", "pxd", "pxi" -> "source.cython"
+            "dart" -> "source.dart"
+            "ex", "exs", "eex", "heex" -> "source.elixir"
+            "elm" -> "source.elm"
+            "erl", "hrl" -> "source.erlang"
+            "graphql", "gql" -> "source.graphql"
+            "hs", "lhs" -> "source.haskell"
+            "hcl" -> "source.hcl"
+            "nim", "nims", "nimble" -> "source.nim"
+            "ml", "mli" -> "source.ocaml"
+            "proto" -> "source.proto"
+            "scala", "sc", "sbt" -> "source.scala"
+            "sol" -> "source.solidity"
+            "tf", "tfvars" -> "source.hcl.terraform"
+            "toml" -> "source.toml"
+            "vue" -> "source.vue"
+            "zig" -> "source.zig"
             else -> null
         }
         if (scope != null) return TextMateLanguage.create(scope, true)
@@ -303,13 +437,16 @@ fun buildSoraScheme(colors: ColorScheme, isDark: Boolean): EditorColorScheme {
     scheme.setColor(EditorColorScheme.TEXT_ACTION_WINDOW_ICON_COLOR, c(colors.onSurfaceVariant))
     if (!useTextMate) {
         // Token colors only apply on the plain-scheme path (JavaLanguage).
+        // TextMate tokens get theirs from the dynamic theme JSON
+        // (SoraSetup.reloadTheme) — setColor() cannot change them.
         scheme.setColor(EditorColorScheme.KEYWORD, c(colors.primary))
         scheme.setColor(EditorColorScheme.COMMENT, c(colors.onSurfaceVariant))
         scheme.setColor(EditorColorScheme.LITERAL, c(colors.tertiary))
         scheme.setColor(EditorColorScheme.OPERATOR, c(colors.onSurface))
         scheme.setColor(EditorColorScheme.IDENTIFIER_NAME, c(colors.onSurface))
         scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, c(colors.onSurface))
-        scheme.setColor(EditorColorScheme.FUNCTION_NAME, c(colors.primary))
+        scheme.setColor(EditorColorScheme.FUNCTION_NAME, c(colors.secondary))
+        scheme.setColor(EditorColorScheme.TYPE_NAME, c(colors.tertiary))
         scheme.setColor(EditorColorScheme.ANNOTATION, c(colors.secondary))
         scheme.setColor(EditorColorScheme.ATTRIBUTE_NAME, c(colors.secondary))
         scheme.setColor(EditorColorScheme.ATTRIBUTE_VALUE, c(colors.tertiary))

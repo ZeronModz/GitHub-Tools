@@ -50,6 +50,55 @@ data class FileContent(
     val isBinary: Boolean
 )
 
+/** An issue, from GET /repos/{owner}/{repo}/issues. */
+data class GhIssue(
+    val number: Int,
+    val title: String,
+    val body: String?,
+    val state: String, // "open" / "closed"
+    val authorLogin: String,
+    val createdAt: String,
+    val comments: Int,
+    val labels: List<String>,
+    val htmlUrl: String
+)
+
+/** A pull request, from GET /repos/{owner}/{repo}/pulls. */
+data class GhPull(
+    val number: Int,
+    val title: String,
+    val body: String?,
+    val state: String, // "open" / "closed"
+    val authorLogin: String,
+    val createdAt: String,
+    val headBranch: String,
+    val baseBranch: String,
+    val mergeable: Boolean?,
+    val htmlUrl: String
+)
+
+/** A commit, from GET /repos/{owner}/{repo}/commits. */
+data class GhCommit(
+    val sha: String,
+    val message: String,
+    val authorName: String,
+    val authorLogin: String?,
+    val date: String,
+    val htmlUrl: String
+)
+
+/** A release, from GET /repos/{owner}/{repo}/releases. */
+data class GhRelease(
+    val id: Long,
+    val tagName: String,
+    val name: String?,
+    val body: String?,
+    val draft: Boolean,
+    val prerelease: Boolean,
+    val createdAt: String,
+    val htmlUrl: String
+)
+
 /** One file picked locally for upload. */
 data class LocalFile(
     /** Path relative to the picked root folder, using '/' separators. */
@@ -69,7 +118,9 @@ data class UploadFileProgress(
     val relativePath: String,
     val size: Long,
     val state: UploadFileState = UploadFileState.QUEUED,
-    val error: String? = null
+    val error: String? = null,
+    /** Bytes already sent for this file (live progress, v1.4). */
+    val uploadedBytes: Long = 0
 )
 
 data class BulkUploadResult(

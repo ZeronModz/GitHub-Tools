@@ -6,7 +6,12 @@ import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.buffer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,8 +27,7 @@ import org.json.JSONObject
  *
  * Speed note (honest): upload speed comes from OkHttp connection
  * pooling + parallel blob uploads + one single commit (see
- * BulkUploader). Nothing here uses Shizuku for networking — Shizuku
- * cannot make the network faster.
+ * BulkUploader).
  */
 class GitHubApi(private val tokenProvider: () -> String?) {
 
@@ -81,6 +85,33 @@ class GitHubApi(private val tokenProvider: () -> String?) {
             authed("https://api.github.com$path")
                 .post(json.toString().toRequestBody(jsonMediaType)).build()
         )
+
+    /** Same as [post] but with a pre-built body (lets createBlob
+        wrap it in a counting body for live upload progress). */
+    private fun postBody(path: String, body: RequestBody): JSONObject =
+        callJson(
+            authed("https://api.github.com$path").post(body).build()
+        )
+
+    /** RequestBody that reports bytes written (upload progress). */
+    private class CountingRequestBody(
+        private val delegate: RequestBody,
+        private val onBytes: (bytesWritten: Long, contentLength: Long) -> Unit
+    ) : RequestBody() {
+        override fun contentType() = delegate.contentType()
+        override fun contentLength() = delegate.contentLength()
+        override fun writeTo(sink: BufferedSink) {
+            var written = 0L
+            val counting = object : ForwardingSink(sink) {
+                override fun write(source: Buffer, byteCount: Long) {
+                    super.write(source, byteCount)
+                    written += byteCount
+                    onBytes(written, contentLength())
+                }
+            }
+            delegate.writeTo(counting.buffer())
+        }
+    }
 
     private fun patch(path: String, json: JSONObject): JSONObject =
         callJson(
@@ -206,6 +237,147 @@ class GitHubApi(private val tokenProvider: () -> String?) {
                 throw ApiException(response.code, response.body?.string().orEmpty())
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Repo hub: Issues, Pull Requests, Commits, Releases (v1.4)
+    // ------------------------------------------------------------------
+
+    @Throws(IOException::class, ApiException::class)
+    fun listIssues(owner: String, repo: String, state: String = "open"): List<GhIssue> {
+        val arr = getArray("/repos/$owner/$repo/issues?state=$state&per_page=50")
+        val out = mutableListOf<GhIssue>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            // The issues endpoint also returns pull requests; skip them.
+            if (!o.isNull("pull_request")) continue
+            out.add(
+                GhIssue(
+                    number = o.optInt("number"),
+                    title = o.optString("title"),
+                    body = optNullableString(o, "body"),
+                    state = o.optString("state"),
+                    authorLogin = o.optJSONObject("user")?.optString("login").orEmpty(),
+                    createdAt = o.optString("created_at"),
+                    comments = o.optInt("comments"),
+                    labels = run {
+                        val labelsArr = o.optJSONArray("labels")
+                        val names = mutableListOf<String>()
+                        if (labelsArr != null) {
+                            for (j in 0 until labelsArr.length()) {
+                                labelsArr.optJSONObject(j)?.optString("name")?.let { names.add(it) }
+                            }
+                        }
+                        names
+                    },
+                    htmlUrl = o.optString("html_url")
+                )
+            )
+        }
+        return out
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun createIssue(owner: String, repo: String, title: String, body: String): GhIssue {
+        val o = post(
+            "/repos/$owner/$repo/issues",
+            JSONObject().put("title", title).put("body", body)
+        )
+        return GhIssue(
+            number = o.optInt("number"),
+            title = o.optString("title"),
+            body = optNullableString(o, "body"),
+            state = o.optString("state"),
+            authorLogin = o.optJSONObject("user")?.optString("login").orEmpty(),
+            createdAt = o.optString("created_at"),
+            comments = o.optInt("comments"),
+            labels = emptyList(),
+            htmlUrl = o.optString("html_url")
+        )
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun setIssueState(owner: String, repo: String, number: Int, state: String) {
+        patch("/repos/$owner/$repo/issues/$number", JSONObject().put("state", state))
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun listPulls(owner: String, repo: String, state: String = "open"): List<GhPull> {
+        val arr = getArray("/repos/$owner/$repo/pulls?state=$state&per_page=50")
+        val out = mutableListOf<GhPull>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                GhPull(
+                    number = o.optInt("number"),
+                    title = o.optString("title"),
+                    body = optNullableString(o, "body"),
+                    state = o.optString("state"),
+                    authorLogin = o.optJSONObject("user")?.optString("login").orEmpty(),
+                    createdAt = o.optString("created_at"),
+                    headBranch = o.optJSONObject("head")?.optString("ref").orEmpty(),
+                    baseBranch = o.optJSONObject("base")?.optString("ref").orEmpty(),
+                    mergeable = null,
+                    htmlUrl = o.optString("html_url")
+                )
+            )
+        }
+        return out
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun mergePull(owner: String, repo: String, number: Int): Boolean {
+        return try {
+            put("/repos/$owner/$repo/pulls/$number/merge", JSONObject())
+            true
+        } catch (e: ApiException) {
+            // 405 = not mergeable, 409 = conflict — both mean "no".
+            if (e.code == 405 || e.code == 409) false else throw e
+        }
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun listCommits(owner: String, repo: String, branch: String): List<GhCommit> {
+        val arr = getArray("/repos/$owner/$repo/commits?sha=$branch&per_page=50")
+        val out = mutableListOf<GhCommit>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val commit = o.optJSONObject("commit")
+            val author = commit?.optJSONObject("author")
+            out.add(
+                GhCommit(
+                    sha = o.optString("sha"),
+                    message = commit?.optString("message").orEmpty(),
+                    authorName = author?.optString("name").orEmpty(),
+                    authorLogin = o.optJSONObject("author")?.optString("login"),
+                    date = author?.optString("date").orEmpty(),
+                    htmlUrl = o.optString("html_url")
+                )
+            )
+        }
+        return out
+    }
+
+    @Throws(IOException::class, ApiException::class)
+    fun listReleases(owner: String, repo: String): List<GhRelease> {
+        val arr = getArray("/repos/$owner/$repo/releases?per_page=50")
+        val out = mutableListOf<GhRelease>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                GhRelease(
+                    id = o.optLong("id"),
+                    tagName = o.optString("tag_name"),
+                    name = optNullableString(o, "name"),
+                    body = optNullableString(o, "body"),
+                    draft = o.optBoolean("draft"),
+                    prerelease = o.optBoolean("prerelease"),
+                    createdAt = o.optString("created_at"),
+                    htmlUrl = o.optString("html_url")
+                )
+            )
+        }
+        return out
     }
 
     // ------------------------------------------------------------------
@@ -351,13 +523,29 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         return o.optJSONObject("tree")?.optString("sha").orEmpty()
     }
 
-    /** Create a blob from raw bytes (Base64). Returns the blob sha. */
+    /** Create a blob from raw bytes (Base64). Returns the blob sha.
+        [onProgress] reports (bytesWritten, contentLength) of the
+        JSON request body as it is sent, so the UI can show live
+        byte progress + ETA instead of a frozen 0%. The JSON body
+        is Base64 (~4/3 of the file), so callers map the fraction
+        onto the file's own size. */
     @Throws(IOException::class, ApiException::class)
-    fun createBlob(owner: String, repo: String, bytes: ByteArray): String {
+    fun createBlob(
+        owner: String,
+        repo: String,
+        bytes: ByteArray,
+        onProgress: ((bytesWritten: Long, contentLength: Long) -> Unit)? = null
+    ): String {
         val body = JSONObject()
             .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
             .put("encoding", "base64")
-        return post("/repos/$owner/$repo/git/blobs", body).optString("sha")
+        val requestBody = body.toString().toRequestBody(jsonMediaType)
+        val counted = if (onProgress != null) {
+            CountingRequestBody(requestBody, onProgress)
+        } else {
+            requestBody
+        }
+        return postBody("/repos/$owner/$repo/git/blobs", counted).optString("sha")
     }
 
     /**

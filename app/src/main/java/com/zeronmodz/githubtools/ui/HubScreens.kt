@@ -1,0 +1,400 @@
+package com.zeronmodz.githubtools.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.zeronmodz.githubtools.GitHubViewModel
+import com.zeronmodz.githubtools.data.GhIssue
+import com.zeronmodz.githubtools.data.GhPull
+
+/**
+ * Repo hub (v1.4): Commits, Issues, Pull Requests and Releases for
+ * the open repo. The first GitHub-features batch — more (Actions,
+ * branches, contributors, …) can follow the same pattern.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val repo by viewModel.currentRepo.collectAsState()
+    val tab by viewModel.hubTab.collectAsState()
+    val loading by viewModel.hubLoading.collectAsState()
+    val error by viewModel.hubError.collectAsState()
+    val issues by viewModel.issues.collectAsState()
+    val pulls by viewModel.pulls.collectAsState()
+    val commits by viewModel.commits.collectAsState()
+    val releases by viewModel.releases.collectAsState()
+    var selectedIssue by remember { mutableStateOf<GhIssue?>(null) }
+    var selectedPull by remember { mutableStateOf<GhPull?>(null) }
+    var showNewIssue by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.loadHub() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(repo?.name ?: "Repo hub", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { viewModel.setHubTab(0) }, text = { Text("Commits") })
+                Tab(selected = tab == 1, onClick = { viewModel.setHubTab(1) }, text = { Text("Issues") })
+                Tab(selected = tab == 2, onClick = { viewModel.setHubTab(2) }, text = { Text("Pulls") })
+                Tab(selected = tab == 3, onClick = { viewModel.setHubTab(3) }, text = { Text("Releases") })
+            }
+            if (loading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (error != null) {
+                Box(modifier = Modifier.padding(16.dp)) { ErrorText(error!!) }
+            } else {
+                when (tab) {
+                    0 -> CommitsTab(commits, onOpen = { url ->
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    })
+                    1 -> IssuesTab(
+                        issues = issues,
+                        filter = viewModel.issueFilter.collectAsState().value,
+                        onFilter = { viewModel.setIssueFilter(it) },
+                        onSelect = { selectedIssue = it },
+                        onNew = { showNewIssue = true }
+                    )
+                    2 -> PullsTab(
+                        pulls = pulls,
+                        filter = viewModel.pullFilter.collectAsState().value,
+                        onFilter = { viewModel.setPullFilter(it) },
+                        onSelect = { selectedPull = it }
+                    )
+                    3 -> ReleasesTab(releases, onOpen = { url ->
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    })
+                }
+            }
+        }
+    }
+
+    val issue = selectedIssue
+    if (issue != null) {
+        AlertDialog(
+            onDismissRequest = { selectedIssue = null },
+            title = { Text("#${issue.number} ${issue.title}", maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    Text("by ${issue.authorLogin} · ${issue.createdAt.take(10)} · ${issue.comments} comments")
+                    if (issue.labels.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(issue.labels.joinToString(", "))
+                    }
+                    if (!issue.body.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(issue.body)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setIssueState(
+                        issue.number,
+                        if (issue.state == "open") "closed" else "open"
+                    )
+                    selectedIssue = null
+                }) {
+                    Text(if (issue.state == "open") "Close issue" else "Reopen issue")
+                }
+            },
+            dismissButton = { TextButton(onClick = { selectedIssue = null }) { Text("Close") } }
+        )
+    }
+
+    val pull = selectedPull
+    if (pull != null) {
+        AlertDialog(
+            onDismissRequest = { selectedPull = null },
+            title = { Text("#${pull.number} ${pull.title}", maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    Text("by ${pull.authorLogin} · ${pull.createdAt.take(10)}")
+                    Text("${pull.headBranch} → ${pull.baseBranch}")
+                    if (!pull.body.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(pull.body)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.mergePull(pull.number)
+                        selectedPull = null
+                    },
+                    enabled = pull.state == "open"
+                ) { Text("Merge") }
+            },
+            dismissButton = { TextButton(onClick = { selectedPull = null }) { Text("Close") } }
+        )
+    }
+
+    if (showNewIssue) {
+        var title by remember { mutableStateOf("") }
+        var body by remember { mutableStateOf("") }
+        var createError by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showNewIssue = false },
+            title = { Text("New issue") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = title, onValueChange = { title = it },
+                        label = { Text("Title") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = body, onValueChange = { body = it },
+                        label = { Text("Body (optional)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3
+                    )
+                    if (createError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(createError!!, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (title.isBlank()) { createError = "Title is required"; return@TextButton }
+                        busy = true
+                        viewModel.createIssue(title.trim(), body.trim()) { err ->
+                            busy = false
+                            if (err == null) showNewIssue = false else createError = err
+                        }
+                    },
+                    enabled = !busy
+                ) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewIssue = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun CommitsTab(
+    commits: List<com.zeronmodz.githubtools.data.GhCommit>,
+    onOpen: (String) -> Unit
+) {
+    if (commits.isEmpty()) {
+        EmptyState("No commits yet.")
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(commits, key = { it.sha }) { c ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(c.htmlUrl) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(c.message.substringBefore('\n'), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${c.authorName} · ${c.date.take(10)} · ${c.sha.take(7)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IssuesTab(
+    issues: List<GhIssue>,
+    filter: String,
+    onFilter: (String) -> Unit,
+    onSelect: (GhIssue) -> Unit,
+    onNew: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { onFilter("open") }) {
+                Text("Open", color = if (filter == "open") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { onFilter("closed") }) {
+                Text("Closed", color = if (filter == "closed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Button(onClick = onNew) { Text("New issue") }
+        }
+        if (issues.isEmpty()) {
+            EmptyState(if (filter == "open") "No open issues." else "No closed issues.")
+            return
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(issues, key = { it.number }) { issue ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(issue) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text("#${issue.number} ${issue.title}", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${issue.authorLogin} · ${issue.createdAt.take(10)} · ${issue.comments} comments" +
+                            if (issue.labels.isNotEmpty()) " · ${issue.labels.joinToString(", ")}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullsTab(
+    pulls: List<GhPull>,
+    filter: String,
+    onFilter: (String) -> Unit,
+    onSelect: (GhPull) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TextButton(onClick = { onFilter("open") }) {
+                Text("Open", color = if (filter == "open") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { onFilter("closed") }) {
+                Text("Closed", color = if (filter == "closed") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (pulls.isEmpty()) {
+            EmptyState(if (filter == "open") "No open pull requests." else "No closed pull requests.")
+            return
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(pulls, key = { it.number }) { pull ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(pull) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text("#${pull.number} ${pull.title}", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${pull.authorLogin} · ${pull.headBranch} → ${pull.baseBranch} · ${pull.createdAt.take(10)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleasesTab(
+    releases: List<com.zeronmodz.githubtools.data.GhRelease>,
+    onOpen: (String) -> Unit
+) {
+    if (releases.isEmpty()) {
+        EmptyState("No releases yet.")
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(releases, key = { it.id }) { r ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(r.htmlUrl) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(r.name ?: r.tagName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${r.tagName} · ${r.createdAt.take(10)}" +
+                            if (r.draft) " · Draft" else "" +
+                            if (r.prerelease) " · Pre-release" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(Icons.Filled.OpenInNew, contentDescription = "Open")
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(text: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

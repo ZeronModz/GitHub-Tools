@@ -43,7 +43,30 @@ class UploadJobStore(context: Context) {
         _jobs.value = list
     }
 
-    /** Insert or replace [job] (by id), keeping every other job. */
+    /** Re-read the file and publish it if it changed. The worker
+        writes through its own instance, so the UI instance must
+        pick those writes up — v1.3's stuck upload screen was two
+        instances each holding a stale in-memory list, so progress
+        never moved and a finished upload never showed. */
+    fun refresh() {
+        val fresh = readAll()
+        if (fresh != _jobs.value) _jobs.value = fresh
+    }
+
+    companion object {
+        @Volatile
+        private var INSTANCE: UploadJobStore? = null
+
+        /** One store for the whole process: the worker and the UI
+            share the same in-memory list, so upload progress is
+            live in the app instead of only in the notification. */
+        fun getInstance(context: Context): UploadJobStore {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: UploadJobStore(context.applicationContext)
+                    .also { INSTANCE = it }
+            }
+        }
+    }
     @Synchronized
     fun save(job: UploadJob) {
         val current = readAll().toMutableList()

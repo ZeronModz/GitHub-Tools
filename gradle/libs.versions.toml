@@ -20,7 +20,6 @@ coroutines = "1.10.2"
 securityCrypto = "1.0.0"
 datastore = "1.1.7"
 coil = "2.7.0"
-shizuku = "13.1.5"
 documentfile = "1.1.0"
 # sora-editor 0.24.4 (new group io.github.rosemoe; old group
 # io.github.Rosemoe.sora-editor is frozen at 0.23.6). Pinned at
@@ -70,15 +69,6 @@ androidx-security-crypto = { group = "androidx.security", name = "security-crypt
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences-android", version.ref = "datastore" }
 # Avatar images only.
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
-# Shizuku — OPTIONAL, guarded in code (ShizukuHelper). The app works
-# fully without Shizuku via SAF. Shizuku does NOT speed up uploads.
-# Two artifacts: api (client calls) + provider (the manifest
-# ContentProvider Shizuku uses to find the app). Verified 2026-12-07
-# with javap against the real aars: Shizuku.pingBinder(),
-# checkSelfPermission(), requestPermission(int) are in api 13.1.5;
-# rikka.shizuku.ShizukuProvider is ONLY in provider 13.1.5.
-shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
-shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 # sora-editor — code editor + previewer (Rosemoe/sora-editor,
 # LGPL-2.1, used unmodified). BOM manages the module versions;
 # the explicit version.ref pins the same 0.24.4. See

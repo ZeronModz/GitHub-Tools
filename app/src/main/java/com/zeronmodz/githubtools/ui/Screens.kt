@@ -6,8 +6,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -76,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -90,10 +95,12 @@ import com.zeronmodz.githubtools.AuthState
 import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.CrashReporter
 import com.zeronmodz.githubtools.data.SeedColor
-import com.zeronmodz.githubtools.data.ShizukuHelper
+import com.zeronmodz.githubtools.data.ThemeFromImage
 import com.zeronmodz.githubtools.data.ThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ------------------------------------------------------------------
 // Shared bits
@@ -714,11 +721,34 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val themeMode by viewModel.settingsStore.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
     val dynamicColor by viewModel.settingsStore.dynamicColor.collectAsState(initial = true)
     val seedColor by viewModel.settingsStore.seedColor.collectAsState(initial = SeedColor.GREEN)
+    val customSeedArgb by viewModel.settingsStore.customSeedArgb.collectAsState(initial = SeedColor.PURPLE.argb)
+    val customThemeImageUri by viewModel.settingsStore.customThemeImageUri.collectAsState(initial = "")
+    val fastUploads by viewModel.settingsStore.fastUploads.collectAsState(initial = true)
     val oauthClientId by viewModel.settingsStore.oauthClientId.collectAsState(initial = "")
-    val shizukuEnabled by viewModel.settingsStore.shizukuEnabled.collectAsState(initial = false)
     var clientIdText by remember(oauthClientId) { mutableStateOf(oauthClientId) }
     val authState by viewModel.authState.collectAsState()
-    val shizukuInstalled = remember { ShizukuHelper.isInstalled(context) }
+    var customThemeError by remember { mutableStateOf<String?>(null) }
+
+    // Pick a wallpaper / image → extract its dominant colour → full
+    // tonal theme from that colour (v1.4: make your own theme).
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val argb = ThemeFromImage.extractSeedColor(context, uri)
+            withContext(Dispatchers.Main) {
+                if (argb == null) {
+                    customThemeError = "Could not read a colour from that image."
+                } else {
+                    customThemeError = null
+                    scope.launch {
+                        viewModel.settingsStore.setCustomSeedColor(argb.toLong(), uri.toString())
+                    }
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -737,10 +767,16 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(padding)
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             item {
                 Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Every surface, card, background and icon follows the theme colour — not just buttons and switches.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 Column {
                     ThemeMode.entries.forEach { mode ->
                         Row(
@@ -771,10 +807,20 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Dynamic color (from wallpaper, Android 12+)")
                     }
+                    Text(
+                        "When dynamic color is on, the wallpaper colours win over the theme below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Text("Seed colour", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    SeedColor.entries.forEach { seed ->
+                Text("Theme colour", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    SeedColor.entries.filter { it != SeedColor.CUSTOM }.forEach { seed ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 modifier = Modifier
@@ -791,6 +837,62 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                             Text(seed.label, style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Your own theme", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    "Pick a wallpaper or any image — the app takes its main colour and builds a full theme from it. The code editor's colours follow the same theme.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (customThemeImageUri.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(
+                            model = customThemeImageUri,
+                            contentDescription = "Theme image",
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(androidx.compose.ui.graphics.Color(customSeedArgb))
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (seedColor == SeedColor.CUSTOM) "Custom theme active" else "Custom theme saved",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (seedColor == SeedColor.CUSTOM) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
+                        Text("Pick image")
+                    }
+                    if (customThemeImageUri.isNotEmpty()) {
+                        OutlinedButton(onClick = {
+                            scope.launch { viewModel.settingsStore.clearCustomTheme() }
+                        }) {
+                            Text("Remove custom theme")
+                        }
+                    }
+                }
+                if (customThemeError != null) {
+                    Text(customThemeError!!, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -823,44 +925,23 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
-                Text("Shizuku (optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                if (!shizukuInstalled) {
-                    Text(
-                        "Shizuku is not installed on this device. That is fine — the app reads folders through the system file picker (SAF) and works fully without Shizuku.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text("Uploads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = fastUploads,
+                        onCheckedChange = { scope.launch { viewModel.settingsStore.setFastUploads(it) } }
                     )
-                } else {
-                    val alive = ShizukuHelper.isBinderAlive()
-                    val granted = ShizukuHelper.hasPermission()
-                    Text(
-                        "Shizuku found. Status: " +
-                            if (granted) "permission granted" else if (alive) "running, permission not granted" else "not running",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(
-                            checked = shizukuEnabled,
-                            onCheckedChange = { scope.launch { viewModel.settingsStore.setShizukuEnabled(it) } }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("Fast uploads (8 parallel files)")
+                        Text(
+                            "Off = 5 parallel files, gentler on slow or flaky networks.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Offer Shizuku folder reads")
-                    }
-                    if (!granted) {
-                        OutlinedButton(onClick = { ShizukuHelper.requestPermission(1001) }) {
-                            Text("Request Shizuku permission")
-                        }
                     }
                 }
-                Text(
-                    "Honest note: Shizuku does not make uploads faster. Upload speed comes from parallel blob uploads + one single commit. Shizuku only offers a different way to read a folder's files.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            item {
-                Text("Background uploads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
                 val powerManager =
                     context.getSystemService(Context.POWER_SERVICE) as PowerManager
                 val ignoringOptimizations = powerManager
@@ -900,11 +981,30 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
             }
 
             item {
+                Text("Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { viewModel.clearUploadHistory() }) {
+                        Text("Clear upload history")
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch { viewModel.settingsStore.clearCustomTheme() }
+                    }) {
+                        Text("Reset theme to default")
+                    }
+                }
+                Text(
+                    "Clearing upload history removes the finished/failed job list. It does not delete anything from GitHub.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            item {
                 Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("GitHub Tools 1.3 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                    Text("GitHub Tools 1.4 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

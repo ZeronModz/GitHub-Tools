@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Commit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -50,6 +51,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -88,6 +91,7 @@ fun BrowserScreen(
     onOpenFile: () -> Unit,
     onEdit: () -> Unit,
     onUpload: () -> Unit,
+    onOpenHub: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val repo by viewModel.currentRepo.collectAsState()
@@ -143,6 +147,9 @@ fun BrowserScreen(
                 actions = {
                     IconButton(onClick = { viewModel.loadTree() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
+                    IconButton(onClick = onOpenHub) {
+                        Icon(Icons.Filled.Commit, contentDescription = "Commits, issues and pull requests")
                     }
                     IconButton(onClick = onUpload) {
                         Icon(Icons.Filled.Upload, contentDescription = "Upload")
@@ -562,14 +569,55 @@ fun FileViewerScreen(
                     }
                 }
                 else -> {
-                    // Text / code: sora-editor read-only previewer with
-                    // Material-matched theme + syntax highlighting.
+                    // Markdown / HTML get a rendered preview (v1.4) as
+                    // well as the code view: Preview shows how the file
+                    // looks, Code shows the source with highlighting.
                     val contentBytes = currentFile.bytes ?: ByteArray(0)
-                    SoraCodePreviewer(
-                        filePath = currentFile.path,
-                        text = contentBytes.decodeToString(),
-                        isDark = isDark
-                    )
+                    val contentText = contentBytes.decodeToString()
+                    val ext = currentFile.path.substringAfterLast('.', "").lowercase()
+                    val isMarkdown = ext == "md" || ext == "markdown"
+                    val isHtml = ext == "html" || ext == "htm"
+                    if (isMarkdown || isHtml) {
+                        var showPreview by remember(currentFile.path) { mutableStateOf(true) }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            TabRow(selectedTabIndex = if (showPreview) 0 else 1) {
+                                Tab(selected = showPreview, onClick = { showPreview = true }, text = { Text("Preview") })
+                                Tab(selected = !showPreview, onClick = { showPreview = false }, text = { Text("Code") })
+                            }
+                            if (showPreview) {
+                                if (isMarkdown) {
+                                    MarkdownPreview(
+                                        markdown = contentText,
+                                        isDark = isDark,
+                                        colors = MaterialTheme.colorScheme
+                                    )
+                                } else {
+                                    val dir = currentFile.path.substringBeforeLast('/', "")
+                                    val baseUrl = if (repo != null) {
+                                        "https://raw.githubusercontent.com/${repo!!.ownerLogin}/${repo!!.name}/$branch/" +
+                                            if (dir.isEmpty()) "" else "$dir/"
+                                    } else {
+                                        null
+                                    }
+                                    WebPreview(html = contentText, baseUrl = baseUrl)
+                                }
+                            } else {
+                                SoraCodePreviewer(
+                                    filePath = currentFile.path,
+                                    text = contentText,
+                                    isDark = isDark
+                                )
+                            }
+                        }
+                    } else {
+                        // Text / code: sora-editor read-only previewer with
+                        // Material-matched theme + syntax highlighting.
+                        SoraCodePreviewer(
+                            filePath = currentFile.path,
+                            text = contentText,
+                            isDark = isDark
+                        )
+                    }
                 }
             }
         }
@@ -594,6 +642,16 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
     var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
     var showSave by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    // Markdown / HTML preview (v1.4): same rendered preview as the
+    // viewer, but of the text being edited. The preview reads the
+    // editor's live text when the tab is opened.
+    val ext = path.substringAfterLast('.', "").lowercase()
+    val isPreviewable = ext == "md" || ext == "markdown" || ext == "html" || ext == "htm"
+    var showPreview by remember(path) { mutableStateOf(false) }
+    var previewText by remember(path) { mutableStateOf("") }
+    LaunchedEffect(showPreview) {
+        if (showPreview) previewText = editorRef?.text.toString() ?: text
+    }
 
     // If the editor opened before the file finished loading, fill the
     // text once the viewer fetch lands. SoraCodeEditor picks the new
@@ -655,15 +713,33 @@ fun EditorScreen(viewModel: GitHubViewModel, onDone: () -> Unit) {
                     ErrorText(saveErrorMessage)
                 }
             }
-            // sora-editor: line numbers, syntax highlighting, undo/redo,
-            // Material-matched theme. Keystrokes live in the editor,
-            // not in Compose state — save reads editor.text.
-            SoraCodeEditor(
-                filePath = path,
-                initialText = text,
-                isDark = isDark,
-                onEditorReady = { editorRef = it }
-            )
+            if (isPreviewable) {
+                TabRow(selectedTabIndex = if (showPreview) 0 else 1) {
+                    Tab(selected = showPreview, onClick = { showPreview = true }, text = { Text("Preview") })
+                    Tab(selected = !showPreview, onClick = { showPreview = false }, text = { Text("Code") })
+                }
+            }
+            if (showPreview && isPreviewable) {
+                if (ext == "md" || ext == "markdown") {
+                    MarkdownPreview(
+                        markdown = previewText,
+                        isDark = isDark,
+                        colors = MaterialTheme.colorScheme
+                    )
+                } else {
+                    WebPreview(html = previewText)
+                }
+            } else {
+                // sora-editor: line numbers, syntax highlighting, undo/redo,
+                // Material-matched theme. Keystrokes live in the editor,
+                // not in Compose state — save reads editor.text.
+                SoraCodeEditor(
+                    filePath = path,
+                    initialText = text,
+                    isDark = isDark,
+                    onEditorReady = { editorRef = it }
+                )
+            }
         }
     }
 

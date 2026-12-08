@@ -18,7 +18,9 @@ data class JobFile(
     val size: Long,
     val state: UploadFileState = UploadFileState.QUEUED,
     val blobSha: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Bytes already sent for this file (live progress, v1.4). */
+    val uploadedBytes: Long = 0
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("relativePath", relativePath)
@@ -28,6 +30,7 @@ data class JobFile(
         .put("state", state.name)
         .put("blobSha", blobSha ?: JSONObject.NULL)
         .put("error", error ?: JSONObject.NULL)
+        .put("uploadedBytes", uploadedBytes)
 
     companion object {
         fun fromJson(o: JSONObject): JobFile = JobFile(
@@ -39,7 +42,8 @@ data class JobFile(
                 UploadFileState.valueOf(o.optString("state"))
             }.getOrDefault(UploadFileState.QUEUED),
             blobSha = if (o.isNull("blobSha")) null else o.optString("blobSha"),
-            error = if (o.isNull("error")) null else o.optString("error")
+            error = if (o.isNull("error")) null else o.optString("error"),
+            uploadedBytes = o.optLong("uploadedBytes")
         )
     }
 }
@@ -69,6 +73,15 @@ data class UploadJob(
 ) {
     val doneCount: Int get() = files.count { it.state == UploadFileState.DONE }
     val failedCount: Int get() = files.count { it.state == UploadFileState.FAILED }
+    /** Total bytes of all files, and bytes already sent (live). */
+    val totalBytes: Long get() = files.sumOf { it.size }
+    val uploadedBytes: Long get() = files.sumOf { f ->
+        if (f.state == UploadFileState.DONE) f.size else f.uploadedBytes
+    }
+    /** Folders the upload creates (distinct parent dirs, in order). */
+    val foldersCreated: List<String> get() = files
+        .mapNotNull { f -> f.relativePath.substringBeforeLast('/', "").takeIf { it.isNotEmpty() } }
+        .distinct()
 
     fun toJson(): JSONObject {
         val arr = JSONArray()

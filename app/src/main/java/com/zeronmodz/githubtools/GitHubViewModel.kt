@@ -16,6 +16,10 @@ import androidx.work.workDataOf
 import com.zeronmodz.githubtools.data.BulkUploader
 import com.zeronmodz.githubtools.data.DeviceCode
 import com.zeronmodz.githubtools.data.FileContent
+import com.zeronmodz.githubtools.data.GhCommit
+import com.zeronmodz.githubtools.data.GhIssue
+import com.zeronmodz.githubtools.data.GhPull
+import com.zeronmodz.githubtools.data.GhRelease
 import com.zeronmodz.githubtools.data.GhRepo
 import com.zeronmodz.githubtools.data.GhUser
 import com.zeronmodz.githubtools.data.GitHubApi
@@ -45,6 +49,10 @@ import kotlinx.coroutines.withContext
 sealed interface AuthState {
     data object SignedOut : AuthState
     data object Loading : AuthState
+    /** A token is saved — the app opens straight to Repos and the
+        token is validated in the background (v1.4: no more
+        token-screen flash + seconds of waiting on every launch). */
+    data object TokenSaved : AuthState
     data class SignedIn(val user: GhUser) : AuthState
     data class Error(val message: String) : AuthState
 }
@@ -56,9 +64,21 @@ sealed interface UploadState {
         val total: Int,
         val done: Int,
         val failed: Int,
-        val files: List<UploadFileProgress>
+        val files: List<UploadFileProgress>,
+        /** Live byte progress + ETA (v1.4). */
+        val uploadedBytes: Long = 0,
+        val totalBytes: Long = 0,
+        /** Seconds left, null while speed is unknown. */
+        val etaSeconds: Long? = null,
+        /** Folders this upload creates, in order. */
+        val folders: List<String> = emptyList()
     ) : UploadState
-    data class Done(val message: String, val commitUrl: String?) : UploadState
+    data class Done(
+        val message: String,
+        val commitUrl: String?,
+        val folders: List<String> = emptyList(),
+        val targetDir: String = ""
+    ) : UploadState
     data class Error(val message: String) : UploadState
 }
 
@@ -69,9 +89,20 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     val settingsStore = SettingsStore(application)
     val api = GitHubApi { tokenStore.token }
 
-    /** Background upload jobs (persisted, resumable). */
-    val jobStore = UploadJobStore(application)
+    /** Background upload jobs (persisted, resumable). One shared
+        store for the whole process — the worker and the UI see the
+        same live list (v1.3's stuck screen was two separate
+        instances, so progress never reached the UI). */
+    val jobStore = UploadJobStore.getInstance(application)
     val uploadJobs: StateFlow<List<UploadJob>> = jobStore.jobs
+
+    /** Re-read the jobs file (a job may have finished while the app
+        was dead — the worker wrote it, the UI instance did not). */
+    fun refreshUploadJobs() = jobStore.refresh()
+
+    /** Last (uploadedBytes, timestamp) sample, for ETA speed. */
+    private var lastEtaSample: Pair<Long, Long>? = null
+    private var lastEtaSeconds: Long? = null
 
     /** Jobs already mirrored into the tree (loadTree runs once each). */
     private val treeRefreshedForJobs = mutableSetOf<String>()
@@ -82,7 +113,9 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         // Mirror the latest background job for the open repo into the
         // upload screen's state, and refresh the file tree once when
         // a job for the open repo finishes — the new files appear
-        // without the user having to reload.
+        // without the user having to reload. (v1.4: the store is a
+        // process singleton, so this actually sees the worker's live
+        // progress — v1.3's two instances left it frozen at 0%.)
         viewModelScope.launch {
             jobStore.jobs.collect { jobs ->
                 try {
@@ -92,29 +125,47 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                     .maxByOrNull { it.updatedAt } ?: return@collect
                 if (latest.id in acknowledgedJobs) return@collect
                 val progress = latest.files.map { f ->
-                    UploadFileProgress(f.relativePath, f.size, f.state, f.error)
+                    UploadFileProgress(
+                        f.relativePath, f.size, f.state, f.error,
+                        uploadedBytes = if (f.state == UploadFileState.DONE) f.size else f.uploadedBytes
+                    )
                 }
                 when (latest.state) {
                     JobState.QUEUED, JobState.RUNNING -> {
+                        val sent = latest.uploadedBytes
+                        val total = latest.totalBytes
+                        val eta = etaSeconds(sent, total)
                         _uploadState.value = UploadState.Running(
                             latest.files.size, latest.doneCount,
-                            latest.failedCount, progress
+                            latest.failedCount, progress,
+                            uploadedBytes = sent,
+                            totalBytes = total,
+                            etaSeconds = eta,
+                            folders = latest.foldersCreated
                         )
                     }
                     JobState.DONE -> {
+                        lastEtaSample = null
+                        lastEtaSeconds = null
                         _uploadState.value = UploadState.Done(
                             "${latest.files.size} files uploaded in one commit.",
-                            latest.commitUrl
+                            latest.commitUrl,
+                            folders = latest.foldersCreated,
+                            targetDir = latest.targetDir
                         )
                         if (treeRefreshedForJobs.add(latest.id)) loadTree()
                     }
                     JobState.FAILED -> {
+                        lastEtaSample = null
+                        lastEtaSeconds = null
                         _uploadState.value = UploadState.Error(
                             latest.error
                                 ?: "${latest.failedCount} of ${latest.files.size} files failed."
                         )
                     }
                     JobState.CANCELLED -> {
+                        lastEtaSample = null
+                        lastEtaSeconds = null
                         _uploadState.value = UploadState.Idle
                     }
                 }
@@ -123,6 +174,140 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    /** ETA from the recent upload speed (bytes/sec over the last
+        samples). Null while the speed is unknown. */
+    private fun etaSeconds(sentBytes: Long, totalBytes: Long): Long? {
+        val now = System.currentTimeMillis()
+        val prev = lastEtaSample
+        if (prev != null && totalBytes > 0 && sentBytes > prev.first) {
+            val dt = (now - prev.second).coerceAtLeast(1)
+            val speed = (sentBytes - prev.first) * 1000.0 / dt
+            if (speed > 0) {
+                lastEtaSeconds = ((totalBytes - sentBytes) / speed).toLong()
+            }
+        }
+        lastEtaSample = sentBytes to now
+        return lastEtaSeconds?.takeIf { sentBytes < totalBytes }
+    }
+
+    // ------------------------------------------------------------------
+    // Repo hub: Issues, Pull Requests, Commits, Releases (v1.4)
+    // ------------------------------------------------------------------
+
+    private val _hubTab = MutableStateFlow(0)
+    val hubTab: StateFlow<Int> = _hubTab.asStateFlow()
+
+    private val _hubLoading = MutableStateFlow(false)
+    val hubLoading: StateFlow<Boolean> = _hubLoading.asStateFlow()
+
+    private val _hubError = MutableStateFlow<String?>(null)
+    val hubError: StateFlow<String?> = _hubError.asStateFlow()
+
+    private val _issues = MutableStateFlow<List<GhIssue>>(emptyList())
+    val issues: StateFlow<List<GhIssue>> = _issues.asStateFlow()
+
+    private val _pulls = MutableStateFlow<List<GhPull>>(emptyList())
+    val pulls: StateFlow<List<GhPull>> = _pulls.asStateFlow()
+
+    private val _commits = MutableStateFlow<List<GhCommit>>(emptyList())
+    val commits: StateFlow<List<GhCommit>> = _commits.asStateFlow()
+
+    private val _releases = MutableStateFlow<List<GhRelease>>(emptyList())
+    val releases: StateFlow<List<GhRelease>> = _releases.asStateFlow()
+
+    private val _issueFilter = MutableStateFlow("open")
+    val issueFilter: StateFlow<String> = _issueFilter.asStateFlow()
+
+    private val _pullFilter = MutableStateFlow("open")
+    val pullFilter: StateFlow<String> = _pullFilter.asStateFlow()
+
+    fun setHubTab(tab: Int) {
+        _hubTab.value = tab
+        loadHub()
+    }
+
+    fun setIssueFilter(state: String) {
+        _issueFilter.value = state
+        loadHub()
+    }
+
+    fun setPullFilter(state: String) {
+        _pullFilter.value = state
+        loadHub()
+    }
+
+    /** Load the current hub tab's data for the open repo. */
+    fun loadHub() {
+        val repo = _currentRepo.value ?: return
+        val branch = _currentBranch.value
+        viewModelScope.launch(Dispatchers.IO) {
+            _hubLoading.value = true
+            _hubError.value = null
+            try {
+                when (_hubTab.value) {
+                    0 -> _commits.value = api.listCommits(repo.ownerLogin, repo.name, branch)
+                    1 -> _issues.value = api.listIssues(repo.ownerLogin, repo.name, _issueFilter.value)
+                    2 -> _pulls.value = api.listPulls(repo.ownerLogin, repo.name, _pullFilter.value)
+                    3 -> _releases.value = api.listReleases(repo.ownerLogin, repo.name)
+                }
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not load"
+            } finally {
+                _hubLoading.value = false
+            }
+        }
+    }
+
+    /** Create an issue, then refresh the list right away. */
+    fun createIssue(title: String, body: String, onDone: (String?) -> Unit) {
+        val repo = _currentRepo.value ?: run { onDone("No repository selected"); return }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.createIssue(repo.ownerLogin, repo.name, title, body)
+                loadHub()
+                withContext(Dispatchers.Main) { onDone(null) }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onDone(e.message ?: "Could not create issue") }
+            }
+        }
+    }
+
+    /** Close / reopen an issue, then refresh the list right away. */
+    fun setIssueState(number: Int, state: String) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.setIssueState(repo.ownerLogin, repo.name, number, state)
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not update issue"
+            }
+        }
+    }
+
+    /** Merge a pull request, then refresh the list right away. */
+    fun mergePull(number: Int) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val merged = api.mergePull(repo.ownerLogin, repo.name, number)
+                if (!merged) {
+                    _hubError.value = "This pull request cannot be merged right now."
+                }
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not merge pull request"
+            }
+        }
+    }
+
+    /** Open the folder an upload went to, so the new files are
+        visible right away (v1.4: "upload howar por dekha jacche na"). */
+    fun openUploadedFolder(targetDir: String) {
+        openDir(targetDir)
+        loadTree()
     }
 
     // ------------------------------------------------------------------
@@ -135,15 +320,32 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     val deviceCode: StateFlow<DeviceCode?> = _deviceCode.asStateFlow()
     private var devicePollJob: Job? = null
 
+    /** True when a token is saved (synchronous — no network). The
+        app uses this to open straight to Repos on launch. */
+    val hasSavedToken: Boolean get() = tokenStore.token != null
+
     fun checkSavedToken() {
         val token = tokenStore.token ?: return
-        _authState.value = AuthState.Loading
+        // Do NOT block the launch on the network: go to Repos now
+        // (TokenSaved) and validate the token in the background.
+        // v1.3 waited for getUser() on the token screen, so every
+        // reopen showed the token screen + a few seconds of loading.
+        _authState.value = AuthState.TokenSaved
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val user = api.getUser()
                 _authState.value = AuthState.SignedIn(user)
             } catch (e: Exception) {
-                _authState.value = AuthState.Error(e.message ?: "Sign-in failed")
+                val code = (e as? GitHubApi.ApiException)?.code
+                if (code == 401 || code == 403) {
+                    // Token is dead (revoked/expired) — forget it and
+                    // ask for a new one. A plain network error keeps
+                    // the token: the Repos screen shows its own retry.
+                    tokenStore.clear()
+                    _authState.value = AuthState.SignedOut
+                } else {
+                    _authState.value = AuthState.TokenSaved
+                }
             }
         }
     }
@@ -735,5 +937,15 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         WorkManager.getInstance(getApplication()).cancelUniqueWork(jobId)
         jobStore.delete(jobId)
         acknowledgedJobs.remove(jobId)
+    }
+
+    /** Delete every background upload job (finished/failed list). */
+    fun clearUploadHistory() {
+        uploadJobs.value.forEach { job ->
+            WorkManager.getInstance(getApplication()).cancelUniqueWork(job.id)
+            jobStore.delete(job.id)
+            acknowledgedJobs.remove(job.id)
+        }
+        _uploadState.value = UploadState.Idle
     }
 }

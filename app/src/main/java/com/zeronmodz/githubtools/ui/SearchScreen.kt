@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,13 +17,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -34,7 +38,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,18 +52,33 @@ import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.GhRepo
 
 /**
- * Repository search (v1.6 redesign): two separate sections, like
- * Hasan asked — "My Repos" searches only his own repositories
- * (instant, offline filter of the already-loaded list), and
- * "GitHub" searches ALL public repositories with sort + language
- * filters, the way GitHub's own search does.
+ * Repository search (v1.7 redesign of the GitHub tab).
  *
- * The query lives in the ViewModel now (v1.6 fix): it used to be
- * local screen state, so going to a repo and back emptied the box
- * while the old results stayed on screen.
+ * Two separate sections, like Hasan asked — "My Repos" searches
+ * only his own repositories (instant, offline filter of the
+ * already-loaded list), and "GitHub" searches ALL public
+ * repositories, the way GitHub's own search does.
+ *
+ * The query lives in the ViewModel (v1.6 fix): it used to be
+ * local screen state, so going to a repo and back emptied the
+ * box while the old results stayed on screen.
  *
  * Result cards show the owner's avatar + login, so it is obvious
  * whose repository each result is.
+ *
+ * v1.7 layout fix: the results list used to be a LazyColumn with
+ * fillMaxSize() inside a Column. A fillMaxSize child in a Column
+ * measures itself to the FULL screen height instead of the
+ * remaining space, so the header spread out with huge gaps and
+ * only 1–2 results fit on screen. The results list now uses
+ * weight(1f) — the correct way to take the remaining space —
+ * so the header stays compact at the top and the list fills
+ * the rest of the screen.
+ *
+ * v1.7 filter fix: the language filter used to be a free-text
+ * field (type the language, hope the spelling matches). It is
+ * now a three-dot menu like GitHub's own search filters: tap
+ * the three dots, choose a language and a sort from the list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,7 +143,10 @@ fun SearchScreen(
                     }
                 }
                 if (filtered.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             if (query.isBlank()) "Your repositories — type to filter them."
                             else "No matching repositories.",
@@ -131,7 +155,7 @@ fun SearchScreen(
                         )
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
                         items(filtered, key = { it.id }) { repo ->
                             SearchRepoRow(repo) {
                                 viewModel.openRepo(repo)
@@ -141,54 +165,28 @@ fun SearchScreen(
                     }
                 }
             } else {
-                // -------- GitHub: global search with sort + language --------
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val sortOptions = listOf(
-                        null to "Best match",
-                        "stars" to "Most stars",
-                        "forks" to "Most forks",
-                        "updated" to "Recently updated"
-                    )
-                    sortOptions.forEach { (value, label) ->
-                        FilterChip(
-                            selected = sort == value,
-                            onClick = { viewModel.setSearchSort(value) },
-                            label = { Text(label) },
-                            modifier = Modifier.padding(end = 6.dp)
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = language,
-                    onValueChange = { viewModel.setSearchLanguage(it) },
-                    label = { Text("Language filter (optional)") },
-                    placeholder = { Text("e.g. Kotlin") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { viewModel.searchRepos(query) }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                // -------- GitHub: global search with a three-dot filter menu --------
+                SearchFilterRow(
+                    sort = sort,
+                    language = language,
+                    onSortChange = { viewModel.setSearchSort(it) },
+                    onLanguageChange = { viewModel.setSearchLanguage(it) }
                 )
-                Spacer(modifier = Modifier.height(4.dp))
                 when {
                     searching -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) { CircularProgressIndicator() }
                     }
                     error != null -> {
-                        Box(modifier = Modifier.padding(16.dp)) { ErrorText(error!!) }
+                        Box(modifier = Modifier.weight(1f).padding(16.dp)) { ErrorText(error!!) }
                     }
                     results.isEmpty() -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 if (query.isBlank()) "Search all of GitHub — type a name and press Search."
                                 else "No repositories found.",
@@ -198,7 +196,7 @@ fun SearchScreen(
                         }
                     }
                     else -> {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(modifier = Modifier.weight(1f)) {
                             items(results, key = { it.id }) { repo ->
                                 SearchRepoRow(repo) {
                                     viewModel.openRepo(repo)
@@ -208,6 +206,115 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The languages GitHub's search knows, offered as a chooser. */
+private val SEARCH_LANGUAGES = listOf(
+    "Kotlin", "Java", "Python", "JavaScript", "TypeScript", "Go", "Rust",
+    "C", "C++", "C#", "Swift", "Dart", "HTML", "CSS", "Shell", "Ruby",
+    "PHP", "Scala", "R", "Lua", "Haskell", "Elixir", "Zig", "Vue",
+    "Objective-C", "Jupyter Notebook", "TeX"
+).distinct()
+
+/** Sort options for GitHub search: value GitHub expects, label shown. */
+private val SORT_OPTIONS = listOf(
+    null to "Best match",
+    "stars" to "Most stars",
+    "forks" to "Most forks",
+    "updated" to "Recently updated"
+)
+
+/**
+ * One compact filter row for the GitHub tab: a three-dot button
+ * that opens a menu (like GitHub's own search filters) with a
+ * Sort section and a Language section, plus a summary of the
+ * current choice. Replaces the old free-text language field
+ * and the four FilterChips (the 4th chip did not fit on screen
+ * and was cut off).
+ */
+@Composable
+private fun SearchFilterRow(
+    sort: String?,
+    language: String,
+    onSortChange: (String?) -> Unit,
+    onLanguageChange: (String) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val sortLabel = SORT_OPTIONS.firstOrNull { it.first == sort }?.second ?: "Best match"
+    val languageLabel = language.ifBlank { "Any language" }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(onClick = { menuOpen = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Filter")
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Filter")
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            "$sortLabel · $languageLabel",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false }
+        ) {
+            Text(
+                "Sort",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            SORT_OPTIONS.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        onSortChange(value)
+                        menuOpen = false
+                    },
+                    leadingIcon = {
+                        if (sort == value) Icon(Icons.Filled.Check, contentDescription = null)
+                    }
+                )
+            }
+            HorizontalDivider()
+            Text(
+                "Language",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            DropdownMenuItem(
+                text = { Text("Any language") },
+                onClick = {
+                    onLanguageChange("")
+                    menuOpen = false
+                },
+                leadingIcon = {
+                    if (language.isBlank()) Icon(Icons.Filled.Check, contentDescription = null)
+                }
+            )
+            SEARCH_LANGUAGES.forEach { lang ->
+                DropdownMenuItem(
+                    text = { Text(lang) },
+                    onClick = {
+                        onLanguageChange(lang)
+                        menuOpen = false
+                    },
+                    leadingIcon = {
+                        if (language == lang) Icon(Icons.Filled.Check, contentDescription = null)
+                    }
+                )
             }
         }
     }

@@ -16,11 +16,11 @@ jobs:
         with:
           name: GitHubTools-release-apk
           path: apk-out
-          run-id: 47994372436
+          run-id: 48009059501
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload APK to v1.5 release
+      - name: Upload APK to v1.6 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv apk-out/app-release.apk GitHubTools-v1.5.apk
-          gh release upload v1.5 GitHubTools-v1.5.apk --clobber
+          mv apk-out/app-release.apk GitHubTools-v1.6.apk
+          gh release upload v1.6 GitHubTools-v1.6.apk --clobber

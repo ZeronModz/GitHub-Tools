@@ -526,7 +526,7 @@ fun ReposScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItemPlacement()
+                                .animateItem()
                                 .clickable {
                                     viewModel.openRepo(repo)
                                     onOpenRepo()

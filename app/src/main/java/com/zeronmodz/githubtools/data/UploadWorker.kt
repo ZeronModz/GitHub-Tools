@@ -100,10 +100,12 @@ class UploadWorker(
                 if (totalBytes > 0) {
                     "${formatBytes(sentBytes)} of ${formatBytes(totalBytes)} · $done of $total files" +
                         if (current.isNotEmpty()) " · $current" else "" +
-                        (rateLimitNote?.let { " · $it" } ?: "")
+                        (rateLimitNote?.let { " · $it" } ?: "") +
+                        (job.statusMessage?.let { " · $it" } ?: "")
                 } else {
                     "$done of $total files" + if (current.isNotEmpty()) " · $current" else "" +
-                        (rateLimitNote?.let { " · $it" } ?: "")
+                        (rateLimitNote?.let { " · $it" } ?: "") +
+                        (job.statusMessage?.let { " · $it" } ?: "")
                 }
             )
             .setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -248,7 +250,7 @@ class UploadWorker(
                 doneNotification(job)
                 return Result.success()
             }
-            if (method == UploadMethod.FAST_PUSH) {
+            if (method == UploadMethod.FAST_PUSH && !job.fastPushFailed) {
                 val pushed = try {
                     val token = tokenStore.token ?: ""
                     val login = try {
@@ -273,15 +275,35 @@ class UploadWorker(
                             val updatedFiles = current.files.map { f ->
                                 f.copy(uploadedBytes = (f.size * fraction).toLong())
                             }
-                            store.save(current.copy(files = updatedFiles))
-                            postProgressNotification(current.copy(files = updatedFiles))
+                            // v1.11: persist the push phase so the UI
+                            // shows "Copying files… / Pushing…" instead
+                            // of sitting at "0 done" looking stuck.
+                            store.save(
+                                current.copy(files = updatedFiles, statusMessage = status)
+                            )
+                            postProgressNotification(
+                                current.copy(files = updatedFiles, statusMessage = status)
+                            )
                         }
                     )
                 } catch (e: Exception) {
                     // Fast push failed (no network, auth, clone, push
                     // rejected) — fall through to the Standard REST
-                    // upload below instead of failing the job.
+                    // upload below instead of failing the job. But
+                    // remember the failure on the job (v1.11): a
+                    // WorkManager retry must NOT try the push again
+                    // — it goes straight to Standard, which resumes
+                    // from the saved blob shas.
                     rateLimitNote = "Fast push failed — using Standard upload"
+                    val failed = store.get(jobId)
+                    if (failed != null) {
+                        store.save(
+                            failed.copy(
+                                fastPushFailed = true,
+                                statusMessage = "Fast push failed — continuing with Standard upload"
+                            )
+                        )
+                    }
                     null
                 }
                 if (pushed != null) {
@@ -292,7 +314,8 @@ class UploadWorker(
                         state = JobState.DONE,
                         files = doneFiles,
                         commitSha = pushed.commitSha,
-                        commitUrl = pushed.commitUrl
+                        commitUrl = pushed.commitUrl,
+                        statusMessage = null
                     )
                     store.save(job)
                     doneNotification(job)
@@ -387,7 +410,8 @@ class UploadWorker(
             job = job.copy(
                 state = JobState.DONE,
                 commitSha = result.commitSha,
-                commitUrl = result.commitUrl
+                commitUrl = result.commitUrl,
+                statusMessage = null
             )
             store.save(job)
             doneNotification(job)

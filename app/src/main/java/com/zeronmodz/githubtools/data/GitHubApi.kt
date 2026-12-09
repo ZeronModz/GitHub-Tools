@@ -414,6 +414,20 @@ class GitHubApi(private val tokenProvider: () -> String?) {
 
     /** Star / unstar a repo (so the user can mark favourites). */
     @Throws(IOException::class, ApiException::class)
+    /** True if the user starred this repo (v1.11 fix): the old UI
+        guessed from the star COUNT (repo.stars > 0), which is
+        wrong — a popular repo the user never starred showed
+        "Unstar". GET returns 204 when starred, 404 when not. */
+    fun isStarred(owner: String, name: String): Boolean {
+        return try {
+            get("/user/starred/$owner/$name")
+            true
+        } catch (e: ApiException) {
+            // 404 = not starred. Anything else is a real error.
+            if (e.code == 404) false else throw e
+        }
+    }
+
     fun setStarred(owner: String, name: String, starred: Boolean) {
         val url = "https://api.github.com/user/starred/$owner/$name"
         val request = if (starred) {
@@ -672,6 +686,15 @@ class GitHubApi(private val tokenProvider: () -> String?) {
         }
     }
 
+    /** Search users on GitHub (v1.11). */
+    fun searchUsers(query: String): List<GhUser> {
+        if (query.isBlank()) return emptyList()
+        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val o = get("/search/users?q=$encoded&per_page=30")
+        val arr = o.optJSONArray("items") ?: return emptyList()
+        return (0 until arr.length()).map { i -> parseUser(arr.getJSONObject(i)) }
+    }
+
     // ---------------- People: followers / following (v1.8) ----------------
 
     /** People who follow the user. */
@@ -711,6 +734,34 @@ class GitHubApi(private val tokenProvider: () -> String?) {
     /** Re-run the failed jobs of a workflow run. */
     fun rerunFailedJobs(owner: String, repo: String, runId: Long) {
         postEmpty("/repos/$owner/$repo/actions/runs/$runId/rerun-failed-jobs")
+    }
+
+    /** Workflows defined in a repo (for manual dispatch, v1.11). */
+    fun listWorkflows(owner: String, repo: String): List<GhWorkflow> {
+        val o = get("/repos/$owner/$repo/actions/workflows?per_page=30")
+        val arr = o.optJSONArray("workflows") ?: JSONArray()
+        return (0 until arr.length()).map { i ->
+            val w = arr.getJSONObject(i)
+            GhWorkflow(
+                id = w.optLong("id"),
+                name = w.optString("name"),
+                path = w.optString("path"),
+                state = w.optString("state")
+            )
+        }
+    }
+
+    /** Manually run a workflow on a branch (workflow_dispatch). */
+    fun dispatchWorkflow(owner: String, repo: String, workflowId: Long, ref: String) {
+        post(
+            "/repos/$owner/$repo/actions/workflows/$workflowId/dispatches",
+            JSONObject().put("ref", ref)
+        )
+    }
+
+    /** Cancel a queued or in-progress run. */
+    fun cancelWorkflowRun(owner: String, repo: String, runId: Long) {
+        postEmpty("/repos/$owner/$repo/actions/runs/$runId/cancel")
     }
 
     // ---------------- Actions secrets (v1.6) ----------------

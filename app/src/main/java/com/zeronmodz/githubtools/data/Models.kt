@@ -158,6 +158,14 @@ data class GhWorkflowRun(
     val runNumber: Int
 )
 
+/** One Actions workflow (for manual dispatch, v1.11). */
+data class GhWorkflow(
+    val id: Long,
+    val name: String,
+    val path: String,
+    val state: String
+)
+
 /** One Actions secret — GitHub returns names only, never values (v1.6). */
 data class GhSecret(
     val name: String,

@@ -22,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.GhIssue
 import com.zeronmodz.githubtools.data.GhPull
 import com.zeronmodz.githubtools.data.GhSecret
+import com.zeronmodz.githubtools.data.GhWorkflow
 import com.zeronmodz.githubtools.data.GhWorkflowRun
 
 /**
@@ -70,6 +72,7 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val releases by viewModel.releases.collectAsState()
     val hubBranches by viewModel.hubBranches.collectAsState()
     val workflowRuns by viewModel.workflowRuns.collectAsState()
+    val workflows by viewModel.workflows.collectAsState()
     val secrets by viewModel.secrets.collectAsState()
     val currentBranch by viewModel.currentBranch.collectAsState()
     var selectedIssue by remember { mutableStateOf<GhIssue?>(null) }
@@ -148,7 +151,10 @@ fun RepoHubScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     )
                     5 -> ActionsTab(
                         runs = workflowRuns,
+                        workflows = workflows,
                         onRerun = { viewModel.rerunWorkflow(it) },
+                        onRun = { viewModel.dispatchWorkflow(it) },
+                        onCancel = { viewModel.cancelWorkflowRun(it) },
                         onOpen = { url ->
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
@@ -616,45 +622,91 @@ private fun BranchesTab(
 @Composable
 private fun ActionsTab(
     runs: List<GhWorkflowRun>,
+    workflows: List<GhWorkflow>,
     onRerun: (Long) -> Unit,
+    onRun: (Long) -> Unit,
+    onCancel: (Long) -> Unit,
     onOpen: (String) -> Unit
 ) {
-    if (runs.isEmpty()) {
-        EmptyState("No workflow runs yet.")
-        return
-    }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(runs, key = { it.id }) { run ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpen(run.htmlUrl) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "${run.name} · #${run.runNumber}",
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        listOfNotNull(
-                            run.headBranch,
-                            run.status,
-                            run.conclusion,
-                            run.createdAt.take(10)
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when (run.conclusion) {
-                            "success" -> MaterialTheme.colorScheme.primary
-                            "failure", "cancelled", "timed_out" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Workflows (v1.11): run any workflow by hand — e.g. the
+        // release build after uploading a folder of source.
+        if (workflows.isNotEmpty()) {
+            Text(
+                "Workflows",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            workflows.forEach { workflow ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            workflow.name,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            workflow.path,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { onRun(workflow.id) }) { Text("Run") }
                 }
-                if (run.conclusion == "failure" || run.conclusion == "cancelled" || run.conclusion == "timed_out") {
-                    TextButton(onClick = { onRerun(run.id) }) { Text("Re-run") }
+            }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        if (runs.isEmpty()) {
+            Box(modifier = Modifier.weight(1f)) { EmptyState("No workflow runs yet.") }
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(runs, key = { it.id }) { run ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpen(run.htmlUrl) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${run.name} · #${run.runNumber}",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                listOfNotNull(
+                                    run.headBranch,
+                                    run.status,
+                                    run.conclusion,
+                                    run.createdAt.take(10)
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when (run.conclusion) {
+                                    "success" -> MaterialTheme.colorScheme.primary
+                                    "failure", "cancelled", "timed_out" -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        if (run.status == "queued" || run.status == "in_progress" ||
+                            run.status == "waiting" || run.status == "pending"
+                        ) {
+                            TextButton(onClick = { onCancel(run.id) }) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        if (run.conclusion == "failure" || run.conclusion == "cancelled" || run.conclusion == "timed_out") {
+                            TextButton(onClick = { onRerun(run.id) }) { Text("Re-run") }
+                        }
+                    }
                 }
             }
         }

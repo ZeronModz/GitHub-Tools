@@ -353,12 +353,22 @@ fun ReposScreen(
     val loading by viewModel.reposLoading.collectAsState()
     val error by viewModel.reposError.collectAsState()
     val query by viewModel.repoQuery.collectAsState()
+    // Star state checked against GitHub (v1.11): the menu used to
+    // guess from the star COUNT, which is wrong for popular repos
+    // the user never starred.
+    val starredMap by viewModel.starredMap.collectAsState()
     var showCreate by remember { mutableStateOf(false) }
     var createBusy by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<com.zeronmodz.githubtools.data.GhRepo?>(null) }
     var menuRepo by remember { mutableStateOf<com.zeronmodz.githubtools.data.GhRepo?>(null) }
     var snack by remember { mutableStateOf<String?>(null) }
+    // When a repo's menu opens, ask GitHub whether it is really
+    // starred (v1.11) — the label corrects itself once checked.
+    LaunchedEffect(menuRepo) {
+        val open = menuRepo
+        if (open != null) viewModel.checkStarred(open)
+    }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var crashReport by remember { mutableStateOf<String?>(null) }
@@ -598,11 +608,12 @@ fun ReposScreen(
                                         onDismissRequest = { menuRepo = null }
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text(if (repo.stars > 0) "Unstar" else "Star") },
-                                            leadingIcon = { Icon(if (repo.stars > 0) Icons.Filled.Star else Icons.Filled.StarBorder, contentDescription = null) },
+                                            text = { Text(if (starredMap[repo.id] ?: (repo.stars > 0)) "Unstar" else "Star") },
+                                            leadingIcon = { Icon(if (starredMap[repo.id] ?: (repo.stars > 0)) Icons.Filled.Star else Icons.Filled.StarBorder, contentDescription = null) },
                                             onClick = {
                                                 menuRepo = null
-                                                viewModel.toggleStar(repo, repo.stars == 0) { err ->
+                                                val starred = starredMap[repo.id] ?: (repo.stars > 0)
+                                                viewModel.toggleStar(repo, !starred) { err ->
                                                     snack = err ?: "Done"
                                                 }
                                             }
@@ -1129,7 +1140,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            "GitHub Tools 1.10 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                            "GitHub Tools 1.11 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

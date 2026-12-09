@@ -33,8 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -101,6 +101,9 @@ fun SearchScreen(
     val codeResults by viewModel.codeResults.collectAsState()
     val codeSearching by viewModel.codeSearching.collectAsState()
     val codeError by viewModel.codeError.collectAsState()
+    val userResults by viewModel.userResults.collectAsState()
+    val usersSearching by viewModel.usersSearching.collectAsState()
+    val usersError by viewModel.usersError.collectAsState()
     val context = LocalContext.current
 
     Scaffold(
@@ -120,16 +123,20 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(selectedTabIndex = searchTab) {
+            // Scrollable tabs (v1.11): four tabs now (Users added),
+            // and a fixed TabRow would squeeze "My Repos" until it
+            // wraps — the same bug the hub tabs had in v1.6.
+            ScrollableTabRow(selectedTabIndex = searchTab, edgePadding = 0.dp) {
                 Tab(selected = searchTab == 0, onClick = { viewModel.setSearchTab(0) }, text = { Text("My Repos") })
                 Tab(selected = searchTab == 1, onClick = { viewModel.setSearchTab(1) }, text = { Text("GitHub") })
                 Tab(selected = searchTab == 2, onClick = { viewModel.setSearchTab(2); viewModel.searchCode(query) }, text = { Text("Code") })
+                Tab(selected = searchTab == 3, onClick = { viewModel.setSearchTab(3); viewModel.searchUsers(query) }, text = { Text("Users") })
             }
             OutlinedTextField(
                 value = query,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                label = { Text(if (searchTab == 0) "Search my repositories" else if (searchTab == 1) "Search repositories" else "Search code") },
-                placeholder = { Text(if (searchTab == 0) "e.g. github-tools" else if (searchTab == 1) "e.g. android, kotlin, sora-editor" else "e.g. fun main, class MainActivity") },
+                label = { Text(if (searchTab == 0) "Search my repositories" else if (searchTab == 1) "Search repositories" else if (searchTab == 2) "Search code" else "Search users") },
+                placeholder = { Text(if (searchTab == 0) "e.g. github-tools" else if (searchTab == 1) "e.g. android, kotlin, sora-editor" else if (searchTab == 2) "e.g. fun main, class MainActivity" else "e.g. torvalds, gaearon") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -137,6 +144,7 @@ fun SearchScreen(
                     onSearch = {
                         if (searchTab == 1) viewModel.searchRepos(query)
                         else if (searchTab == 2) viewModel.searchCode(query)
+                        else if (searchTab == 3) viewModel.searchUsers(query)
                     }
                 ),
                 modifier = Modifier
@@ -217,7 +225,7 @@ fun SearchScreen(
                         }
                     }
                 }
-            } else {
+            } else if (searchTab == 2) {
                 // -------- Code: search code across GitHub (v1.8) --------
                 when {
                     codeSearching -> {
@@ -284,6 +292,78 @@ fun SearchScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // -------- Users: search people on GitHub (v1.11) --------
+                when {
+                    usersSearching -> {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) { CircularProgressIndicator() }
+                    }
+                    usersError != null -> {
+                        Box(modifier = Modifier.weight(1f).padding(16.dp)) { ErrorText(usersError!!) }
+                    }
+                    userResults.isEmpty() -> {
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (query.isBlank()) "Search people on GitHub — type a username and press Search."
+                                else "No users found.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(modifier = Modifier.weight(1f)) {
+                            items(userResults, key = { it.login }) { user ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            context.startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse("https://github.com/${user.login}")
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!user.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = user.avatarUrl,
+                                            contentDescription = user.login,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            user.login,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (!user.name.isNullOrBlank()) {
+                                            Text(
+                                                user.name,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -95,6 +95,23 @@ data class UploadJob(
     val error: String? = null,
     /** UploadMethod name (STANDARD / DIRECT / FAST_PUSH). */
     val uploadMethod: String = UploadMethod.STANDARD.name,
+    /**
+     * Current phase shown in the UI while the job runs, e.g.
+     * "Copying files… 312 of 1109" or "Pushing to main…"
+     * (v1.11: during a Fast git push no file is DONE until the
+     * push lands, so without this the screen sat at "0 done"
+     * for minutes and looked stuck — which made users tap
+     * Start again and upload the same folder twice).
+     */
+    val statusMessage: String? = null,
+    /**
+     * True once the Fast git push has failed for this job
+     * (v1.11): a WorkManager retry must NOT try the push again
+     * (re-clone + re-push, then fall back again) — it goes
+     * straight to the Standard upload, which resumes from the
+     * saved blob shas. One push attempt per job, ever.
+     */
+    val fastPushFailed: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -127,6 +144,8 @@ data class UploadJob(
             .put("commitUrl", commitUrl ?: JSONObject.NULL)
             .put("error", error ?: JSONObject.NULL)
             .put("uploadMethod", uploadMethod)
+            .put("statusMessage", statusMessage ?: JSONObject.NULL)
+            .put("fastPushFailed", fastPushFailed)
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)
     }
@@ -150,6 +169,8 @@ data class UploadJob(
                 commitUrl = if (o.isNull("commitUrl")) null else o.optString("commitUrl"),
                 error = if (o.isNull("error")) null else o.optString("error"),
                 uploadMethod = o.optString("uploadMethod").ifBlank { UploadMethod.STANDARD.name },
+                statusMessage = if (o.isNull("statusMessage")) null else o.optString("statusMessage"),
+                fastPushFailed = o.optBoolean("fastPushFailed"),
                 createdAt = o.optLong("createdAt"),
                 updatedAt = o.optLong("updatedAt")
             )

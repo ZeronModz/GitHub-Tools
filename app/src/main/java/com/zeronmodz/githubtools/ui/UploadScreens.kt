@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -82,6 +84,13 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
     val bulkFiles by viewModel.bulkFiles.collectAsState()
     val uploadJobs by viewModel.uploadJobs.collectAsState()
     val uploadMethod by viewModel.uploadMethod.collectAsState()
+    // An upload already running for this repo (v1.11 fix): the
+    // Start/Upload buttons stay disabled while one runs, so the
+    // same folder can never be started twice by accident.
+    val hasActiveUpload = uploadJobs.any {
+        it.owner == repo?.ownerLogin && it.repo == repo?.name &&
+            (it.state == JobState.QUEUED || it.state == JobState.RUNNING)
+    }
     var tab by remember { mutableStateOf(0) } // 0 = single file, 1 = whole folder
     var targetDir by remember(dir) { mutableStateOf(dir) }
     var singleUri by remember { mutableStateOf<Uri?>(null) }
@@ -233,7 +242,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                                 singleError = err
                             }
                         },
-                        enabled = singleUri != null && uploadState !is UploadState.Collecting,
+                        enabled = singleUri != null && uploadState !is UploadState.Collecting && !hasActiveUpload,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Upload file") }
                 }
@@ -256,7 +265,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     Text(
                         "The folder's exact structure — every subfolder, every file name — is recreated in the repo in ONE commit. " +
                             "Empty folders get a .gitkeep so they survive. .git is skipped. " +
-                            "Speed comes from parallel blob uploads (up to 8 at once). " +
+                            "Speed comes from parallel blob uploads (up to 4 at once). " +
                             "Uploads run in the background — you can leave the app, and if an upload stops it resumes from where it left off.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -289,9 +298,9 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                                 ensureNotificationPermission()
                                 viewModel.startBulkUpload(targetDir)
                             },
-                            enabled = uploadState !is UploadState.Collecting,
+                            enabled = uploadState !is UploadState.Collecting && !hasActiveUpload,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Start bulk upload") }
+                        ) { Text(if (hasActiveUpload) "Upload already running…" else "Start bulk upload") }
                     }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
                     item { Text("Preview (first 20):", style = MaterialTheme.typography.labelMedium) }
@@ -334,6 +343,18 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                             style = MaterialTheme.typography.titleSmall
                         )
                     }
+                    // Current phase (v1.11): during a Fast git push no
+                    // file is DONE until the push lands — show what
+                    // the push is doing instead of "0 done".
+                    if (state.statusMessage != null) {
+                        item {
+                            Text(
+                                state.statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
                     // Live byte progress (v1.4): the bar moves while a
                     // big file is still sending, instead of sitting at
@@ -359,13 +380,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                     if (state.folders.isNotEmpty()) {
-                        item {
-                            Text(
-                                "Folders: ${state.folders.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        item { FoldersSummary(state.folders) }
                         item { Spacer(modifier = Modifier.height(8.dp)) }
                     }
                     // Keys are prefixed "running:" (v1.7 fix): the
@@ -418,13 +433,7 @@ fun UploadScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                     }
                     if (state.folders.isNotEmpty()) {
                         item { Spacer(modifier = Modifier.height(8.dp)) }
-                        item {
-                            Text(
-                                "Folders created: ${state.folders.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        item { FoldersSummary(state.folders, prefix = "Folders created") }
                     }
                     item { Spacer(modifier = Modifier.height(8.dp)) }
                     item {
@@ -542,11 +551,7 @@ private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (job.foldersCreated.isNotEmpty()) {
-                Text(
-                    "Folders: ${job.foldersCreated.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                FoldersSummary(job.foldersCreated)
             }
             if (job.state == JobState.FAILED && job.error != null) {
                 Text(job.error, style = MaterialTheme.typography.bodySmall,
@@ -588,6 +593,49 @@ private fun UploadJobRow(job: UploadJob, viewModel: GitHubViewModel) {
 }
 
 /**
+ * Folders list, compact (v1.11 fix): the old code joined every
+ * folder path into one giant Text — a 100-folder upload filled
+ * the whole screen with an unreadable wall of paths (Hasan's
+ * screenshot). Now it shows a count; tap Show to expand the
+ * first 10 paths.
+ */
+@Composable
+private fun FoldersSummary(folders: List<String>, prefix: String = "Folders") {
+    if (folders.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$prefix: ${folders.size} folders",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "Hide" else "Show")
+            }
+        }
+        if (expanded) {
+            folders.take(10).forEach { folder ->
+                Text(
+                    folder,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (folders.size > 10) {
+                Text(
+                    "…and ${folders.size - 10} more",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
  * Upload method picker (v1.10). The user picks one per upload —
  * whichever they want to use at the time — and the choice is
  * remembered. Standard = REST Git Data API (reliable, resumable).
@@ -609,23 +657,30 @@ private fun UploadMethodSelector(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Horizontally scrollable (v1.11 fix): the three chips did
+        // not fit on a phone screen, so "Fast · git push" was
+        // squeezed until its label wrapped over three lines.
+        // Labels also never wrap (maxLines = 1).
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             FilterChip(
                 selected = selected == UploadMethod.STANDARD,
                 onClick = { onSelect(UploadMethod.STANDARD) },
-                label = { Text("Standard") }
+                label = { Text("Standard", maxLines = 1) }
             )
             if (singleFile) {
                 FilterChip(
                     selected = selected == UploadMethod.DIRECT,
                     onClick = { onSelect(UploadMethod.DIRECT) },
-                    label = { Text("Direct · 1 request") }
+                    label = { Text("Direct · 1 request", maxLines = 1) }
                 )
             }
             FilterChip(
                 selected = selected == UploadMethod.FAST_PUSH,
                 onClick = { onSelect(UploadMethod.FAST_PUSH) },
-                label = { Text("Fast · git push") }
+                label = { Text("Fast · git push", maxLines = 1) }
             )
         }
         Text(

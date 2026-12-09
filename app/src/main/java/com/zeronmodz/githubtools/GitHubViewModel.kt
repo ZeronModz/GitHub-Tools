@@ -29,6 +29,7 @@ import com.zeronmodz.githubtools.data.GhRelease
 import com.zeronmodz.githubtools.data.GhRepo
 import com.zeronmodz.githubtools.data.GhSecret
 import com.zeronmodz.githubtools.data.GhUser
+import com.zeronmodz.githubtools.data.GhWorkflow
 import com.zeronmodz.githubtools.data.GhWorkflowRun
 import com.zeronmodz.githubtools.data.GitHubApi
 import com.zeronmodz.githubtools.data.SecretCrypto
@@ -81,7 +82,11 @@ sealed interface UploadState {
         /** Seconds left, null while speed is unknown. */
         val etaSeconds: Long? = null,
         /** Folders this upload creates, in order. */
-        val folders: List<String> = emptyList()
+        val folders: List<String> = emptyList(),
+        /** Current phase, e.g. "Copying files… 312 of 1109" or
+            "Pushing to main…" (v1.11: shown while a Fast push runs,
+            so the screen never sits at "0 done" looking stuck). */
+        val statusMessage: String? = null
     ) : UploadState
     data class Done(
         val message: String,
@@ -151,7 +156,8 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                             uploadedBytes = sent,
                             totalBytes = total,
                             etaSeconds = eta,
-                            folders = latest.foldersCreated
+                            folders = latest.foldersCreated,
+                            statusMessage = latest.statusMessage
                         )
                     }
                     JobState.DONE -> {
@@ -453,6 +459,16 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     private val _codeError = MutableStateFlow<String?>(null)
     val codeError: StateFlow<String?> = _codeError.asStateFlow()
 
+    /** User search results (v1.11). */
+    private val _userResults = MutableStateFlow<List<GhUser>>(emptyList())
+    val userResults: StateFlow<List<GhUser>> = _userResults.asStateFlow()
+
+    private val _usersSearching = MutableStateFlow(false)
+    val usersSearching: StateFlow<Boolean> = _usersSearching.asStateFlow()
+
+    private val _usersError = MutableStateFlow<String?>(null)
+    val usersError: StateFlow<String?> = _usersError.asStateFlow()
+
     private val _followers = MutableStateFlow<List<GhUser>>(emptyList())
     val followers: StateFlow<List<GhUser>> = _followers.asStateFlow()
 
@@ -527,6 +543,27 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Search users on GitHub (v1.11). */
+    fun searchUsers(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            _userResults.value = emptyList()
+            _usersError.value = null
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _usersSearching.value = true
+            _usersError.value = null
+            try {
+                _userResults.value = api.searchUsers(q)
+            } catch (e: Exception) {
+                _usersError.value = e.message ?: "User search failed"
+            } finally {
+                _usersSearching.value = false
+            }
+        }
+    }
+
     /** Load followers + following. */
     fun loadPeople() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -546,6 +583,10 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
     // GitHub Actions (v1.6): workflow runs + secrets, as hub tabs.
     private val _workflowRuns = MutableStateFlow<List<GhWorkflowRun>>(emptyList())
     val workflowRuns: StateFlow<List<GhWorkflowRun>> = _workflowRuns.asStateFlow()
+
+    /** Workflows defined in the open repo (for manual dispatch, v1.11). */
+    private val _workflows = MutableStateFlow<List<GhWorkflow>>(emptyList())
+    val workflows: StateFlow<List<GhWorkflow>> = _workflows.asStateFlow()
 
     private val _secrets = MutableStateFlow<List<GhSecret>>(emptyList())
     val secrets: StateFlow<List<GhSecret>> = _secrets.asStateFlow()
@@ -585,7 +626,10 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                     2 -> _pulls.value = api.listPulls(repo.ownerLogin, repo.name, _pullFilter.value)
                     3 -> _releases.value = api.listReleases(repo.ownerLogin, repo.name)
                     4 -> _hubBranches.value = api.listBranches(repo.ownerLogin, repo.name)
-                    5 -> _workflowRuns.value = api.listWorkflowRuns(repo.ownerLogin, repo.name)
+                    5 -> {
+                        _workflowRuns.value = api.listWorkflowRuns(repo.ownerLogin, repo.name)
+                        _workflows.value = api.listWorkflows(repo.ownerLogin, repo.name)
+                    }
                     6 -> _secrets.value = api.listSecrets(repo.ownerLogin, repo.name)
                 }
             } catch (e: Exception) {
@@ -605,6 +649,35 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 loadHub()
             } catch (e: Exception) {
                 _hubError.value = e.message ?: "Could not re-run"
+            }
+        }
+    }
+
+    /** Manually run a workflow on the current branch (v1.11). */
+    fun dispatchWorkflow(workflowId: Long) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.dispatchWorkflow(
+                    repo.ownerLogin, repo.name, workflowId,
+                    _currentBranch.value.ifBlank { repo.defaultBranch }
+                )
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not run workflow"
+            }
+        }
+    }
+
+    /** Cancel a queued or in-progress workflow run (v1.11). */
+    fun cancelWorkflowRun(runId: Long) {
+        val repo = _currentRepo.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                api.cancelWorkflowRun(repo.ownerLogin, repo.name, runId)
+                loadHub()
+            } catch (e: Exception) {
+                _hubError.value = e.message ?: "Could not cancel run"
             }
         }
     }
@@ -952,10 +1025,30 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Star state per repo id, checked against GitHub (v1.11 fix):
+        the menu used to guess from the star COUNT, which is wrong
+        for popular repos the user never starred. Absent = unknown
+        (the UI falls back to the old heuristic until checked). */
+    private val _starredMap = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
+    val starredMap: StateFlow<Map<Long, Boolean>> = _starredMap.asStateFlow()
+
+    /** Ask GitHub whether this repo is starred (called when its
+        menu opens). Failures are silent — the UI keeps its fallback. */
+    fun checkStarred(repo: GhRepo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val starred = api.isStarred(repo.ownerLogin, repo.name)
+                _starredMap.update { it + (repo.id to starred) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun toggleStar(repo: GhRepo, starred: Boolean, onDone: (String?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 api.setStarred(repo.ownerLogin, repo.name, starred)
+                _starredMap.update { it + (repo.id to starred) }
                 // Update the list at once — the star icon and count must
                 // change immediately, not only after a manual reload.
                 _repos.update { list ->
@@ -1299,6 +1392,12 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         method: UploadMethod, onDone: (String?) -> Unit
     ) {
         val repo = _currentRepo.value ?: return
+        // v1.11: never start a second upload while one is already
+        // running for this repo — the same file would upload twice.
+        if (hasActiveUploadJob(repo)) {
+            onDone("An upload is already running for this repo — wait for it to finish or cancel it.")
+            return
+        }
         val app = getApplication<Application>()
         // Keep the read permission so the background worker can still
         // read the file if the app is killed mid-upload.
@@ -1393,6 +1492,13 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         val repo = _currentRepo.value ?: return
         val files = _bulkFiles.value
         if (files.isEmpty()) return
+        // v1.11: never start a second upload while one is already
+        // running for this repo — the same folder would upload
+        // again (and again), each time creating another commit.
+        // This is the "folder uploads many times" bug: the Start
+        // button used to stay enabled while a job ran, so every
+        // tap created a NEW job (new UUID) and a NEW worker.
+        if (hasActiveUploadJob(repo)) return
         val job = UploadJob.fromLocalFiles(
             id = UUID.randomUUID().toString(),
             kind = "bulk",
@@ -1436,6 +1542,14 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
         jobStore.save(reset)
         enqueueUploadJob(job.id, replace = true)
     }
+
+    /** True if an upload is already queued/running for this repo
+        (v1.11 duplicate-upload guard). */
+    private fun hasActiveUploadJob(repo: GhRepo): Boolean =
+        jobStore.jobs.value.any {
+            it.owner == repo.ownerLogin && it.repo == repo.name &&
+                (it.state == JobState.QUEUED || it.state == JobState.RUNNING)
+        }
 
     private fun enqueueUploadJob(jobId: String, replace: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<UploadWorker>()

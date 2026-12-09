@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -94,7 +96,7 @@ import kotlinx.coroutines.withContext
 // Repo browser (folder tree)
 // ------------------------------------------------------------------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BrowserScreen(
     viewModel: GitHubViewModel,
@@ -325,10 +327,19 @@ fun BrowserScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         // Repo tools (v1.10): Fork, Watch,
-                                        // Download ZIP, Contributors.
+                                        // Download ZIP, Contributors. A FlowRow
+                                        // (v1.11 fix): the old plain Row
+                                        // squeezed the four buttons into the
+                                        // narrow header column until
+                                        // "Download ZIP" wrapped letter by
+                                        // letter into a tall vertical pill
+                                        // (Hasan's screenshot) — now the
+                                        // buttons wrap whole onto the next
+                                        // line instead.
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             OutlinedButton(
                                                 onClick = {
@@ -341,7 +352,7 @@ fun BrowserScreen(
                                                         }
                                                     }
                                                 }
-                                            ) { Text("Fork") }
+                                            ) { Text("Fork", maxLines = 1) }
                                             OutlinedButton(
                                                 onClick = {
                                                     viewModel.toggleWatch(
@@ -349,13 +360,13 @@ fun BrowserScreen(
                                                         currentRepo.name
                                                     )
                                                 }
-                                            ) { Text(if (watching) "Unwatch" else "Watch") }
+                                            ) { Text(if (watching) "Unwatch" else "Watch", maxLines = 1) }
                                             OutlinedButton(
                                                 onClick = { onDownloadZip(currentRepo) }
-                                            ) { Text("Download ZIP") }
+                                            ) { Text("Download ZIP", maxLines = 1) }
                                             OutlinedButton(
                                                 onClick = { onOpenContributors(currentRepo) }
-                                            ) { Text("Contributors") }
+                                            ) { Text("Contributors", maxLines = 1) }
                                         }
                                     }
                                 }

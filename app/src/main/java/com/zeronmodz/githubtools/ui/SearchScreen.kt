@@ -3,6 +3,7 @@ package com.zeronmodz.githubtools.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,10 +23,13 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,8 +40,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.zeronmodz.githubtools.CloneState
 import com.zeronmodz.githubtools.GitHubViewModel
 import com.zeronmodz.githubtools.data.GhRepo
 
@@ -104,7 +111,26 @@ fun SearchScreen(
     val userResults by viewModel.userResults.collectAsState()
     val usersSearching by viewModel.usersSearching.collectAsState()
     val usersError by viewModel.usersError.collectAsState()
+    val cloneState by viewModel.cloneState.collectAsState()
     val context = LocalContext.current
+
+    // Clone dialog state (v1.12): which repo to clone, and the
+    // name/visibility for the fresh copy in the user's account.
+    var repoToClone by remember { mutableStateOf<GhRepo?>(null) }
+    var cloneName by remember { mutableStateOf("") }
+    var clonePrivate by remember { mutableStateOf(false) }
+
+    // When a clone finishes, open the new repo.
+    LaunchedEffect(cloneState) {
+        val s = cloneState
+        if (s is CloneState.Done) {
+            val done = s.repo
+            repoToClone = null
+            viewModel.clearCloneState()
+            viewModel.openRepo(done)
+            onOpenRepo()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -176,7 +202,11 @@ fun SearchScreen(
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         items(filtered, key = { it.id }) { repo ->
-                            SearchRepoRow(repo) {
+                            SearchRepoRow(repo, onClone = {
+                                repoToClone = it
+                                cloneName = it.name
+                                clonePrivate = it.private
+                            }) {
                                 viewModel.openRepo(repo)
                                 onOpenRepo()
                             }
@@ -217,7 +247,11 @@ fun SearchScreen(
                     else -> {
                         LazyColumn(modifier = Modifier.weight(1f)) {
                             items(results, key = { it.id }) { repo ->
-                                SearchRepoRow(repo) {
+                                SearchRepoRow(repo, onClone = {
+                                    repoToClone = it
+                                    cloneName = it.name
+                                    clonePrivate = it.private
+                                }) {
                                     viewModel.openRepo(repo)
                                     onOpenRepo()
                                 }
@@ -373,6 +407,81 @@ fun SearchScreen(
             }
         }
     }
+
+    // Clone dialog (v1.12): a fresh copy in the user's account —
+    // NOT a fork. The new repo gets the source's latest files in
+    // one new commit by the user: no fork link, no stars, no
+    // issues, no comments, no old history.
+    val toClone = repoToClone
+    if (toClone != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (cloneState !is CloneState.Running) repoToClone = null
+            },
+            title = { Text("Clone ${toClone.fullName}", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    Text(
+                        "A fresh copy in your account — NOT a fork. The new repository gets the latest files in one new commit by you: no fork link, no stars, no issues, no comments, no old history.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = cloneName,
+                        onValueChange = { cloneName = it },
+                        label = { Text("New repository name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = cloneState !is CloneState.Running
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !clonePrivate,
+                            onClick = { clonePrivate = false },
+                            label = { Text("Public") },
+                            enabled = cloneState !is CloneState.Running
+                        )
+                        FilterChip(
+                            selected = clonePrivate,
+                            onClick = { clonePrivate = true },
+                            label = { Text("Private") },
+                            enabled = cloneState !is CloneState.Running
+                        )
+                    }
+                    when (val s = cloneState) {
+                        is CloneState.Running -> {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(s.message, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        is CloneState.Error -> {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(s.message, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        else -> Unit
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.cloneRepo(toClone, cloneName, clonePrivate) },
+                    enabled = cloneState !is CloneState.Running && cloneName.isNotBlank()
+                ) { Text("Clone") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { repoToClone = null },
+                    enabled = cloneState !is CloneState.Running
+                ) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 /** The languages GitHub's search knows, offered as a chooser. */
@@ -485,7 +594,8 @@ private fun SearchFilterRow(
 }
 
 @Composable
-private fun SearchRepoRow(repo: GhRepo, onClick: () -> Unit) {
+private fun SearchRepoRow(repo: GhRepo, onClone: (GhRepo) -> Unit = {}, onClick: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -527,6 +637,25 @@ private fun SearchRepoRow(repo: GhRepo, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        // Clone menu (v1.12): a fresh copy in the user's account,
+        // NOT a fork — see the clone dialog below.
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Clone") },
+                    onClick = {
+                        menuOpen = false
+                        onClone(repo)
+                    }
+                )
+            }
         }
     }
 }

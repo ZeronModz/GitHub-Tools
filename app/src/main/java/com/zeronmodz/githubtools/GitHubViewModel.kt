@@ -32,6 +32,7 @@ import com.zeronmodz.githubtools.data.GhUser
 import com.zeronmodz.githubtools.data.GhWorkflow
 import com.zeronmodz.githubtools.data.GhWorkflowRun
 import com.zeronmodz.githubtools.data.GitHubApi
+import com.zeronmodz.githubtools.data.RepoCloner
 import com.zeronmodz.githubtools.data.SecretCrypto
 import com.zeronmodz.githubtools.data.JobState
 import com.zeronmodz.githubtools.data.LocalFile
@@ -95,6 +96,14 @@ sealed interface UploadState {
         val targetDir: String = ""
     ) : UploadState
     data class Error(val message: String) : UploadState
+}
+
+/** State of a "Clone repo" operation (v1.12). */
+sealed interface CloneState {
+    data object Idle : CloneState
+    data class Running(val message: String) : CloneState
+    data class Done(val repo: GhRepo) : CloneState
+    data class Error(val message: String) : CloneState
 }
 
 /** Single ViewModel for the whole app — the screens are thin. */
@@ -1021,6 +1030,60 @@ class GitHubViewModel(application: Application) : AndroidViewModel(application) 
                 withContext(Dispatchers.Main) { onDone(null) }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { onDone(e.message ?: "Delete failed") }
+            }
+        }
+    }
+
+    // ---------------- Clone a repo into your own account (v1.12) ----------------
+
+    /** Clone state, watched by the Search screen's clone dialog. */
+    private val _cloneState = MutableStateFlow<CloneState>(CloneState.Idle)
+    val cloneState: StateFlow<CloneState> = _cloneState.asStateFlow()
+
+    fun clearCloneState() {
+        _cloneState.value = CloneState.Idle
+    }
+
+    /**
+     * Clone [source] into a FRESH repository in the user's account
+     * — NOT a fork. The new repo gets the source's latest files in
+     * one fresh commit by the user: no fork link, no stars, no
+     * issues, no comments, no old history. [newName] must not
+     * already exist in the account (GitHub answers 422 if it does).
+     */
+    fun cloneRepo(source: GhRepo, newName: String, private: Boolean) {
+        val name = newName.trim()
+        if (name.isBlank()) {
+            _cloneState.value = CloneState.Error("Give the new repository a name.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _cloneState.value = CloneState.Running("Creating repository…")
+            try {
+                val user = api.getUser()
+                val created = api.createRepo(
+                    name,
+                    "Cloned from ${source.fullName} via GitHub Tools",
+                    private,
+                    false
+                )
+                RepoCloner.cloneToNewRepo(
+                    context = getApplication(),
+                    token = tokenStore.token ?: "",
+                    username = user.login,
+                    sourceOwner = source.ownerLogin,
+                    sourceRepo = source.name,
+                    sourceBranch = source.defaultBranch.ifBlank { "main" },
+                    newOwner = user.login,
+                    newRepo = created.name,
+                    onProgress = { message ->
+                        _cloneState.value = CloneState.Running(message)
+                    }
+                )
+                _cloneState.value = CloneState.Done(created)
+                loadRepos(refresh = true)
+            } catch (e: Exception) {
+                _cloneState.value = CloneState.Error(e.message ?: "Clone failed")
             }
         }
     }

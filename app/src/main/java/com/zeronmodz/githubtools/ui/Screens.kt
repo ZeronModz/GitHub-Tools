@@ -1140,7 +1140,7 @@ fun SettingsScreen(viewModel: GitHubViewModel, onBack: () -> Unit) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            "GitHub Tools 1.11 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
+                            "GitHub Tools 1.12 · com.zeronmodz.githubtools\nMade for managing GitHub from Android — no computer needed.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
